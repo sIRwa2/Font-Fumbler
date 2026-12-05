@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Font Fumbler terminal</title>
+<style>
+html,body{height:100%;margin:0}
+body{background:var(--t-bg,#0f1113);color:var(--t-fg,#d7dbe0);font:13px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:10px;padding:7px 12px;background:color-mix(in srgb,var(--t-fg,#d7dbe0) 9%,var(--t-bg,#0f1113));border-bottom:1px solid color-mix(in srgb,var(--t-fg,#d7dbe0) 18%,var(--t-bg,#0f1113));user-select:none;-webkit-user-select:none}
+#name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+label{display:flex;align-items:center;gap:6px;opacity:.75}
+label .a1{font-size:11px;font-weight:600}label .a2{font-size:15px;font-weight:600}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--t-fg,#d7dbe0) 40%,var(--t-bg,#0f1113))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--t-fg,#d7dbe0);cursor:pointer}
+select,button{font:inherit;font-size:12px;height:24px;color:inherit;background:color-mix(in srgb,var(--t-fg,#d7dbe0) 14%,var(--t-bg,#0f1113));border:1px solid color-mix(in srgb,var(--t-fg,#d7dbe0) 28%,var(--t-bg,#0f1113));border-radius:5px;padding:0 6px;max-width:190px}
+button{cursor:pointer;white-space:nowrap}
+button:hover{background:color-mix(in srgb,var(--t-fg,#d7dbe0) 24%,var(--t-bg,#0f1113))}
+header{cursor:default}
+#close{width:28px;padding:0;display:grid;place-items:center;margin-left:2px}
+#close svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round}
+#close:hover{background:var(--t1,#f08a8a);border-color:var(--t1,#f08a8a);color:var(--t-bg,#0f1113)}
+:focus-visible{outline:2px solid var(--t3,#e6c46a);outline-offset:2px}
+main{flex:1;min-height:0;overflow:auto}
+pre{margin:0;padding:14px 16px 18px;white-space:pre;font-synthesis:none;font-weight:normal;tab-size:4}
+pre.pending{opacity:.25}
+.tg{color:var(--t2,#7fd88f)}.tb{color:var(--t4,#7fb4f0)}.tr{color:var(--t1,#f08a8a)}.ty{color:var(--t3,#e6c46a)}
+.c0{color:var(--t0)}.c1{color:var(--t1)}.c2{color:var(--t2)}.c3{color:var(--t3)}.c4{color:var(--t4)}.c5{color:var(--t5)}.c6{color:var(--t6)}.c7{color:var(--t7)}
+.c8{color:var(--t8)}.c9{color:var(--t9)}.c10{color:var(--t10)}.c11{color:var(--t11)}.c12{color:var(--t12)}.c13{color:var(--t13)}.c14{color:var(--t14)}.c15{color:var(--t15)}
+.tcur{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom;background:var(--t-cursor,#d7dbe0)}
+p{margin:0;padding:18px 16px;opacity:.7}
+::-webkit-scrollbar{width:12px;height:12px}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--t-fg,#d7dbe0) 30%,var(--t-bg,#0f1113));border-radius:8px;border:3px solid var(--t-bg,#0f1113)}
+</style>
+</head>
+<body>
+<header data-tauri-drag-region><span id="name" data-tauri-drag-region>No font picked yet</span>
+  <select id="theme" aria-label="Colour theme" title="Colour theme"></select>
+  <button id="themeDir" title="Open the folder where theme files go. Drop Windows Terminal colour scheme .json files there.">Themes folder</button>
+  <button id="themeReload" title="Read the themes folder again" aria-label="Reload themes">↻</button>
+  <label><span class="a1">A</span><input id="size" type="range" min="9" max="48" aria-label="Terminal text size"><span class="a2">A</span></label>
+  <button id="close" aria-label="Close the terminal window" title="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6M9 3 3 9"/></svg></button></header>
+<main id="body"><p>Click a font in the Font Fumbler list to try it here.</p></main>
+<script src="terminal-lines.js"></script>
+<script src="terminal-theme.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>

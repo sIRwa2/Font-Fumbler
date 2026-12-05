@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Font Fumbler</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div id="sidegrip" data-tauri-drag-region></div>
+    <nav id="names" aria-label="Fonts in the list" hidden><button class="nback" data-back title="Show folders, collections and categories again"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Library</button><div id="namesList"></div></nav>
+    <section data-sec="library">
+      <div class="shead" data-tauri-drag-region><h2><button class="stog" data-toggle-sec="library" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>Library</button></h2><button class="ibtn" id="addFolder" title="Add font folder" aria-label="Add font folder"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="sbody"><div id="folders"></div></div>
+    </section>
+    <section data-sec="collections">
+      <div class="shead"><h2><button class="stog" data-toggle-sec="collections" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>Collections</button></h2><button class="ibtn" id="addColl" title="New collection" aria-label="New collection"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="sbody"><div class="seg mini" id="collMode" role="group" aria-label="How collections are selected" hidden><button data-collmode="one" title="Single: one collection at a time. Picking another replaces it; Ctrl+click adds one anyway.">S</button><button data-collmode="or" title="Pick several: show fonts that are in any of the selected collections">OR</button><button data-collmode="and" title="Pick several: show only fonts that are in all of the selected collections">AND</button></div><div id="colls"></div>
+      <p class="hint" id="dropHint">Drag fonts onto a collection to tag them.</p></div>
+    </section>
+    <section class="grow" data-sec="categories">
+      <div class="shead"><h2><button class="stog" data-toggle-sec="categories" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>Categories</button></h2></div>
+      <div class="sbody"><div id="cats"></div></div>
+    </section>
+    <div id="sidefoot">
+      <button class="tbtn" id="rescanAll" title="Check all folders for new, changed and removed fonts">
+        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4"/></svg>rescan
+      </button>
+      <div class="seg round" role="group" aria-label="Theme">
+        <button id="themeLight" aria-label="Light theme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+        <button id="themeDark" aria-label="Dark theme"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+      </div>
+    </div>
+  </aside>
+
+  <nav id="alphaN" class="alpha" aria-label="Jump to letter in the font list" hidden></nav>
+  <main>
+    <header id="bar" data-tauri-drag-region>
+      <label class="field" style="flex:0 1 170px"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="search" aria-label="Search fonts" spellcheck="false"><button id="qClear" class="clr" type="button" aria-label="Clear search" title="Clear search (Esc)" hidden><svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9"/></svg></button></label>
+      <label class="field" style="flex:1 1 180px;max-width:250px"><svg viewBox="0 0 24 24"><path d="M5 20 12 4l7 16M8 14h8"/></svg><input id="sample" placeholder="type something" aria-label="Sample text" spellcheck="false"></label>
+      <label class="sizer"><span class="a1">A</span><input id="size" type="range" min="10" max="160" aria-label="Preview size"><span class="a2">A</span><span id="sizeVal"></span></label>
+      <div class="styles" role="group" aria-label="Styles shown per font">
+        <button data-style="t" title="Thin: the family's lightest weight" style="font-weight:200">T</button>
+        <button data-style="r" title="Regular" style="font-weight:400">R</button>
+        <button data-style="b" title="Bold: the family's heaviest weight" style="font-weight:800">B</button>
+        <button data-style="i" title="Italic" style="font-style:italic">I</button>
+      </div>
+      <div class="seg" role="group" aria-label="Letter case">
+        <button data-case="none" title="As typed">Aa</button>
+        <button data-case="upper" title="Uppercase">AA</button>
+        <button data-case="lower" title="Lowercase">aa</button>
+      </div>
+      <div class="hfilter" role="group" aria-label="Filter by font health">
+        <button data-health="ok" title="Show only fonts that look fine or that you marked as OK" aria-label="Looks fine or approved"><span class="hd ok"></span></button>
+        <button data-health="warn" title="Show only fonts worth a check" aria-label="Worth a check"><span class="hd warn"></span></button>
+        <button data-health="bad" title="Show only fonts with problems" aria-label="Has problems"><span class="hd bad"></span></button>
+        <button data-health="dead" title="Show only fonts the preview cannot load" aria-label="Cannot be previewed"><span class="hd dead"></span></button>
+      </div>
+      <div class="spacer" data-tauri-drag-region></div>
+      <div class="seg round" role="group" aria-label="View">
+        <button data-view="list" aria-label="List view"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+        <button data-view="grid" aria-label="Card view"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg></button>
+      </div>
+      <div id="winctl">
+        <button id="winMin" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+        <button id="winMax" aria-label="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+        <button id="winClose" aria-label="Close"><svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9"/></svg></button>
+      </div>
+    </header>
+
+    <div id="compare" hidden>
+      <strong id="cmpCount"></strong><span id="cmpHint"></span><span class="spacer"></span>
+      <button id="cmpMarry" title="Join the ticked families into one family">Marry families…</button>
+      <button id="cmpSort" title="Move the ticked fonts' files into one folder per family">Move to family folders…</button>
+      <button id="cmpHide" class="solid"></button><button id="cmpClear">Clear</button>
+    </div>
+
+    <div id="scroll"><div id="spacer"></div></div>
+    <nav id="alpha" class="alpha" aria-label="Jump to letter"></nav>
+    <div id="detail" hidden></div>
+
+    <footer id="status"><span id="statusLeft"></span><span class="spacer"></span><span id="statusRight"></span></footer>
+    <div id="toast" role="status" hidden></div>
+    <div id="modal" hidden></div>
+    <section id="termPop" class="term" aria-label="Terminal preview" hidden>
+      <div class="tbar" id="termHead"><i></i><i></i><i></i><span id="termName"></span><span class="spacer"></span>
+        <label class="sizer small"><span class="a1">A</span><input id="termSize" type="range" min="9" max="32" aria-label="Terminal text size"><span class="a2">A</span></label>
+        <button class="tpop" data-termpage title="Open this font's page">Font page</button>
+        <button class="tpop" data-termclose aria-label="Close the floating terminal" title="Close">✕</button></div>
+      <div id="termBody"></div>
+    </section>
+  </main>
+</div>
+<script src="blocks.js"></script>
+<script src="terminal-lines.js"></script>
+<script src="terminal-theme.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
