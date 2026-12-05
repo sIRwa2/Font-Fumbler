@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What the main window may do",
-  "windows": ["main", "terminal"],
+  "windows": ["main", "terminal", "pop-*"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

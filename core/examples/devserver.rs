@@ -44,6 +44,13 @@ fn main() -> anyhow::Result<()> {
                     }
                     "create_collection" => json!(lib.create_collection(&s("name"))?),
                     "rename_collection" => { lib.rename_collection(n("id"), &s("name"))?; json!(null) }
+                    "set_collection_font" => { lib.set_collection_font(n("id"), &s("font"), &s("style"))?; json!(null) }
+                    "set_collection_color" => { lib.set_collection_color(n("id"), &s("color"))?; json!(null) }
+                    "reorder_collections" => {
+                        let ids: Vec<i64> = serde_json::from_value(a["ids"].clone())?;
+                        lib.reorder_collections(&ids)?;
+                        json!(null)
+                    }
                     "delete_collection" => { lib.delete_collection(n("id"))?; json!(null) }
                     "tag" => {
                         let keys: Vec<String> = serde_json::from_value(a["keys"].clone())?;

@@ -9,7 +9,7 @@
 <body>
 <div id="app">
   <aside id="side">
-    <div id="sidegrip" data-tauri-drag-region></div>
+    <div id="sidegrip" data-tauri-drag-region><button class="ibtn" id="sideHide" title="Hide the left pane" aria-label="Hide the left pane"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></svg></button></div>
     <nav id="names" aria-label="Fonts in the list" hidden><button class="nback" data-back title="Show folders, collections and categories again"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Library</button><div id="namesList"></div></nav>
     <section data-sec="library">
       <div class="shead" data-tauri-drag-region><h2><button class="stog" data-toggle-sec="library" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>Library</button></h2><button class="ibtn" id="addFolder" title="Add font folder" aria-label="Add font folder"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
@@ -17,7 +17,7 @@
     </section>
     <section data-sec="collections">
       <div class="shead"><h2><button class="stog" data-toggle-sec="collections" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>Collections</button></h2><button class="ibtn" id="addColl" title="New collection" aria-label="New collection"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
-      <div class="sbody"><div class="seg mini" id="collMode" role="group" aria-label="How collections are selected" hidden><button data-collmode="one" title="Single: one collection at a time. Picking another replaces it; Ctrl+click adds one anyway.">S</button><button data-collmode="or" title="Pick several: show fonts that are in any of the selected collections">OR</button><button data-collmode="and" title="Pick several: show only fonts that are in all of the selected collections">AND</button></div><div id="colls"></div>
+      <div class="sbody"><div class="collbar" id="collBar" hidden><div class="seg mini" id="collMode" role="group" aria-label="How collections are selected"><button data-collmode="one" title="Single: one collection at a time. Picking another replaces it; Ctrl+click adds one anyway.">S</button><button data-collmode="or" title="Pick several: show fonts that are in any of the selected collections">OR</button><button data-collmode="and" title="Pick several: show only fonts that are in all of the selected collections">AND</button></div><div class="seg mini" id="collSort" role="group" aria-label="How collections are ordered"><button data-collsort="custom" title="Your own order: drag collections up or down to arrange them (or Alt+↑ / Alt+↓)">C</button><button data-collsort="az" title="Alphabetical order">A–Z</button></div></div><div id="colls"></div>
       <p class="hint" id="dropHint">Drag fonts onto a collection to tag them.</p></div>
     </section>
     <section class="grow" data-sec="categories">
@@ -38,6 +38,7 @@
   <nav id="alphaN" class="alpha" aria-label="Jump to letter in the font list" hidden></nav>
   <main>
     <header id="bar" data-tauri-drag-region>
+      <button class="ibtn" id="sideToggle" title="Show the left pane" aria-label="Show the left pane" hidden><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></svg></button>
       <label class="field" style="flex:0 1 170px"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="search" aria-label="Search fonts" spellcheck="false"><button id="qClear" class="clr" type="button" aria-label="Clear search" title="Clear search (Esc)" hidden><svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9"/></svg></button></label>
       <label class="field" style="flex:1 1 180px;max-width:250px"><svg viewBox="0 0 24 24"><path d="M5 20 12 4l7 16M8 14h8"/></svg><input id="sample" placeholder="type something" aria-label="Sample text" spellcheck="false"></label>
       <label class="sizer"><span class="a1">A</span><input id="size" type="range" min="10" max="160" aria-label="Preview size"><span class="a2">A</span><span id="sizeVal"></span></label>
@@ -74,6 +75,7 @@
       <strong id="cmpCount" data-tauri-drag-region></strong><span id="cmpHint" data-tauri-drag-region></span><span class="spacer" data-tauri-drag-region></span>
       <button id="cmpMarry" title="Join the ticked families into one family">Marry families…</button>
       <button id="cmpSort" title="Move the ticked fonts' files into one folder per family">Move to family folders…</button>
+      <button id="cmpAll" title="Check every font in the list as it is filtered now">Select all</button>
       <button id="cmpHide" class="solid"></button><button id="cmpClear">Clear</button>
     </div>
 

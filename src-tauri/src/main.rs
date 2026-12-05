@@ -222,6 +222,23 @@ fn rename_collection(state: State<AppState>, id: i64, name: String) -> R<()> {
 }
 
 #[tauri::command]
+fn set_collection_font(state: State<AppState>, id: i64, font: String, style: String) -> R<()> {
+    state.lib.lock().unwrap().set_collection_font(id, &font, &style).map_err(e)
+}
+
+#[tauri::command]
+fn set_collection_color(state: State<AppState>, id: i64, color: String) -> R<()> {
+    state.lib.lock().unwrap().set_collection_color(id, &color).map_err(e)
+}
+
+#[tauri::command]
+fn reorder_collections(state: State<AppState>, ids: Vec<i64>) -> R<()> {
+    state.lib.lock().unwrap().reorder_collections(&ids).map_err(e)?;
+    save_fumble(&state);
+    Ok(())
+}
+
+#[tauri::command]
 fn delete_collection(state: State<AppState>, id: i64) -> R<()> {
     state.lib.lock().unwrap().delete_collection(id).map_err(e)?;
     save_fumble(&state);
@@ -342,6 +359,27 @@ async fn open_terminal_window(app: AppHandle) -> R<()> {
             let _ = handle.emit("terminal-closed", ());
         }
     });
+    Ok(())
+}
+
+/// Opens a font's page in a further window: the whole app again, with the
+/// left pane folded away. Any number of these can be open side by side.
+#[tauri::command]
+async fn popout(app: AppHandle, key: String, face: Option<i64>) -> R<()> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let label = format!("pop-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let start = serde_json::json!({ "key": key, "face": face });
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App("index.html".into()))
+        .title("Font Fumbler")
+        .inner_size(1300.0, 840.0)
+        .min_inner_size(860.0, 520.0)
+        .decorations(false)
+        // Dragging fonts onto collections is done by the page itself.
+        .disable_drag_drop_handler()
+        // Tells the page which font to open, before its own script runs.
+        .initialization_script(&format!("window.__FF_POP__ = {start};"))
+        .build()
+        .map_err(e)?;
     Ok(())
 }
 
@@ -552,6 +590,9 @@ fn main() {
             rescan,
             create_collection,
             rename_collection,
+            reorder_collections,
+            set_collection_font,
+            set_collection_color,
             delete_collection,
             tag,
             untag,
@@ -564,6 +605,7 @@ fn main() {
             set_load_states,
             open_url,
             open_terminal_window,
+            popout,
             terminal_themes,
             open_themes_folder,
             sort_families,

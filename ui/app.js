@@ -18,6 +18,9 @@ const CATS = ['sans serif', 'serif', 'monospace', 'display', 'handwriting', 'sym
 const WN = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black', 1000: 'ExtraBlack' };
 const wname = (w) => WN[clamp(Math.round(w / 100) * 100, 100, 1000)];
 
+/* Set in a popped-out window: the font it was opened for. Such a window is
+   the whole app again, starting on that font with the left pane folded away. */
+const POP = window.__FF_POP__ || null;
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('ff') || '{}'); } catch (e) {}
 const S = {
@@ -25,11 +28,11 @@ const S = {
   rows: [], q: '', sample: saved.sample || '', size: saved.size || 45,
   show: saved.show || { t: false, r: true, b: true, i: false }, cs: saved.cs || 'none',
   view: saved.view || 'list', theme: saved.theme || 'dark',
-  checked: new Set(), hideOthers: false, colls: new Set(), collMode: ['one', 'or', 'and'].includes(saved.collMode) ? saved.collMode : 'one', lastColl: null, paraSize: clamp(+saved.paraSize || 16, 8, 64), cat: null, folder: null, health: new Set(), sortDest: saved.sortDest || '', collapsed: saved.collapsed || {},
-  open: null, addingColl: false, renaming: null,
+  checked: new Set(), hideOthers: false, colls: new Set(), collMode: ['one', 'or', 'and'].includes(saved.collMode) ? saved.collMode : 'one', collSort: saved.collSort === 'az' ? 'az' : 'custom', dragColl: null, sideHidden: !!POP || !!saved.sideHidden, lastColl: null, paraSize: clamp(+saved.paraSize || 16, 8, 64), cat: null, folder: null, health: new Set(), sortDest: saved.sortDest || '', collapsed: saved.collapsed || {},
+  open: null, addingColl: false,
 };
 function save() {
-  try { localStorage.setItem('ff', JSON.stringify({ sample: S.sample, size: S.size, show: S.show, cs: S.cs, view: S.view, theme: S.theme, sortDest: S.sortDest, collapsed: S.collapsed, collMode: S.collMode, paraSize: S.paraSize, termSize: T.size })); } catch (e) {}
+  try { localStorage.setItem('ff', JSON.stringify({ sample: S.sample, size: S.size, show: S.show, cs: S.cs, view: S.view, theme: S.theme, sortDest: S.sortDest, collapsed: S.collapsed, collMode: S.collMode, collSort: S.collSort, sideHidden: POP ? !!saved.sideHidden : S.sideHidden, paraSize: S.paraSize, termSize: T.size })); } catch (e) {}
 }
 const sampleText = () => S.sample.trim() || DEFAULT_TEXT;
 const tt = () => (S.cs === 'upper' ? 'uppercase' : S.cs === 'lower' ? 'lowercase' : 'none');
@@ -241,7 +244,7 @@ const letterOf = (fam) => { const c = fam.key[0] || '#'; return c >= 'a' && c <=
 function renderAlpha() {
   // On the font page the strip belongs to the list of names in the sidebar.
   const el = $('#alpha'), side = $('#alphaN'), few = S.rows.length < 20;
-  el.hidden = !!S.open || few; side.hidden = !S.open || !!S.sideFull || few;
+  el.hidden = !!S.open || few; side.hidden = !S.open || !!S.sideFull || few || S.sideHidden;
   if (el.hidden && side.hidden) return;
   if (!el.hidden) el.style.top = $('#scroll').offsetTop + 8 + 'px';
   const have = new Set(S.rows.map(letterOf));
@@ -272,7 +275,7 @@ async function reload() {
   if (S.folder && !S.folders.some((f) => f.id === S.folder)) S.folder = null;
   if (S.open && !S.byKey.has(S.open)) S.open = null;
   renderAll();
-  if (!S.scanning.size) startSweep();
+  if (!S.scanning.size && !POP) startSweep(); // the main window does the checking
 }
 let reloadT = 0;
 function reloadSoon(ms) { clearTimeout(reloadT); reloadT = setTimeout(() => reload().catch(showError), ms); }
@@ -287,6 +290,20 @@ function pickCollection(id, add) {
   if (S.collMode === 'one') { const only = S.colls.has(id) && S.colls.size === 1; S.colls.clear(); if (!only) S.colls.add(id); }
   else if (!S.colls.delete(id)) S.colls.add(id);
   S.lastColl = S.colls.has(id) ? id : [...S.colls].pop() ?? null;
+}
+/* Collections in the order they are shown: your own (as stored), or A to Z. */
+function shownCollections() {
+  return S.collSort === 'az' ? S.collections.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })) : S.collections;
+}
+/* Puts a collection just before or after another one, in your own order. */
+async function moveCollection(id, targetId, after) {
+  const list = S.collections.filter((c) => c.id !== id), it = S.collections.find((c) => c.id === id);
+  const to = list.findIndex((c) => c.id === targetId);
+  if (!it || to < 0) return;
+  list.splice(to + (after ? 1 : 0), 0, it);
+  if (list.every((c, i) => c === S.collections[i])) return;
+  S.collections = list; renderSide(); if (S.open) renderDetail();
+  try { await invoke('reorder_collections', { ids: list.map((c) => c.id) }); } catch (err) { showError(err); await reload(); }
 }
 function inSelectedCollections(fam) {
   if (!S.colls.size) return true;
@@ -346,18 +363,22 @@ const REVEAL_LABEL = /Mac/i.test(navigator.platform) ? 'Show in Finder' : /Win/i
 
 /* ---------- sidebar ---------- */
 function renderSide() {
+  // The whole left pane can be folded away with the button in the top bar.
+  // Its button sits in the pane while that is open, and in the top bar while it is not.
+  $('#side').hidden = S.sideHidden; $('#sideToggle').hidden = !S.sideHidden;
   renderNames();
   // Don't rebuild the sidebar under someone typing a collection name.
   const typing = document.activeElement;
-  if ((S.addingColl || S.renaming) && typing && typing.classList.contains('inline')) return;
+  if (S.addingColl && typing && typing.classList.contains('inline')) return;
   $$('#side section[data-sec]').forEach((sec) => {
     const shut = !!S.collapsed[sec.dataset.sec];
     sec.classList.toggle('collapsed', shut);
     $('.stog', sec).setAttribute('aria-expanded', !shut);
   });
   const all = !S.colls.size && !S.cat && !S.folder;
-  $('#collMode').hidden = S.collections.length < 2;
+  $('#collBar').hidden = S.collections.length < 2;
   $$('[data-collmode]').forEach((b) => b.setAttribute('aria-pressed', S.collMode === b.dataset.collmode));
+  $$('[data-collsort]').forEach((b) => b.setAttribute('aria-pressed', S.collSort === b.dataset.collsort));
   let h = `<button class="item${all ? ' on' : ''}" data-all><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg><span class="n">All fonts</span><span class="c">${S.families.length}</span></button>`;
   for (const fo of S.folders) {
     const busy = S.scanning.has(fo.id), p = S.progress[fo.id];
@@ -375,16 +396,17 @@ function renderSide() {
     const n = S.families.filter((f) => !f.collections.length).length;
     h += `<div class="item coll none${S.colls.has(0) ? ' on' : ''}" aria-pressed="${S.colls.has(0)}" data-nocoll role="button" tabindex="0" title="Fonts that are in no collection yet"><span class="dot"></span><span class="n">No collection</span><span class="c">${n}</span></div>`;
   }
-  for (const c of S.collections) {
-    if (S.renaming === c.id) { h += `<input class="inline" id="renameColl" value="${esc(c.name)}" aria-label="Collection name">`; continue; }
+  const canDrag = S.collSort === 'custom' && S.collections.length > 1;
+  for (const c of shownCollections()) {
     const n = S.families.filter((f) => f.collections.includes(c.id)).length;
-    h += `<div class="item coll${S.colls.has(c.id) ? ' on' : ''}" aria-pressed="${S.colls.has(c.id)}" data-coll="${c.id}" role="button" tabindex="0"><span class="dot"></span><span class="n">${esc(c.name)}</span><span class="c">${n}</span>
-      <span class="acts"><button data-rename="${c.id}" title="Rename" aria-label="Rename">✎</button><button data-rmcoll="${c.id}" title="Delete collection" aria-label="Delete collection">✕</button></span></div>`;
+    h += `<div class="item coll${S.colls.has(c.id) ? ' on' : ''}"${hueAttr(c)} aria-pressed="${S.colls.has(c.id)}" data-coll="${c.id}" role="button" tabindex="0"${canDrag ? ' draggable="true"' : ''}><span class="dot"></span><span class="n"${labelStyle(c)}>${esc(c.name)}</span><span class="c">${n}</span>
+      <span class="acts"><button data-editcoll="${c.id}" title="Name, colour and label font" aria-label="Edit collection">✎</button><button data-rmcoll="${c.id}" title="Delete collection" aria-label="Delete collection">✕</button></span></div>`;
   }
   if (S.addingColl) h += `<input class="inline" id="newColl" placeholder="Name, then Enter" aria-label="New collection name">`;
   else if (!S.collections.length) h += `<div class="empty-side">No collections yet. Use + to make one.</div>`;
-  $('#colls').innerHTML = h;
-  const inp = $('#newColl') || $('#renameColl');
+  // Rebuilding the list would cut off a collection that is being dragged.
+  if (!S.dragColl) $('#colls').innerHTML = h;
+  const inp = $('#newColl');
   if (inp) { inp.focus(); inp.select(); }
 
   const counts = {};
@@ -411,6 +433,7 @@ function renderBar() {
   $('#cmpCount').textContent = n + (n === 1 ? ' font checked' : ' fonts checked');
   $('#cmpHint').textContent = S.hideOthers ? 'Showing checked fonts only' : 'Check more, then hide the rest to compare';
   $('#cmpMarry').hidden = n < 2;
+  $('#cmpAll').hidden = S.rows.every((f) => S.checked.has(f.key));
   $('#cmpHide').textContent = S.hideOthers ? 'Show all' : 'Hide others';
   $('#cmpHide').classList.toggle('off', S.hideOthers);
 }
@@ -439,8 +462,8 @@ function tagsHtml(fam, removable) {
     const c = S.collections.find((x) => x.id === id);
     if (!c) return '';
     return removable
-      ? `<span class="tag">${esc(c.name)}<button data-untag="${id}" aria-label="Remove from ${esc(c.name)}" title="Remove from ${esc(c.name)}">×</button></span>`
-      : `<span class="tag plain">${esc(c.name)}</span>`;
+      ? `<span class="tag${isHue(c.color) ? ' hue' : ''}"${hueAttr(c)}>${esc(c.name)}<button data-untag="${id}" aria-label="Remove from ${esc(c.name)}" title="Remove from ${esc(c.name)}">×</button></span>`
+      : `<span class="tag plain${isHue(c.color) ? ' hue' : ''}"${hueAttr(c)}>${esc(c.name)}</span>`;
   }).join('');
 }
 const instMark = (fam) => (fam.installed ? '<svg class="inst" viewBox="0 0 24 24" role="img" aria-label="Installed on this PC"><title>Installed on this PC</title><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>' : '');
@@ -520,7 +543,11 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 const M = { keys: [], ticked: true, dest: '', busy: false, result: null, error: '' };
 // Without keys: the ticked families. With keys: those families (the font page passes its own).
 function sortDialog(keys) { Object.assign(M, { keys: keys || [...S.checked], ticked: !keys, dest: S.sortDest, busy: false, result: null, error: '' }); renderModal(); }
-function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+function closeModal() {
+  $('#modal').hidden = true; $('#modal').innerHTML = '';
+  // Leaving the collection dialog: names, colours and fonts may have changed everywhere.
+  if (LBL.id != null) { LBL.id = null; LBL.hist = []; pruneLabels(); renderAll(); }
+}
 function renderModal() {
   const fams = M.keys.map((k) => S.byKey.get(k)).filter(Boolean);
   const files = new Set(); fams.forEach((f) => f.faces.forEach((x) => files.add(x.path)));
@@ -602,6 +629,162 @@ $('#modal').addEventListener('click', async (e) => {
     } catch (err) { M.error = typeof err === 'string' ? err : (err && err.message) || 'Sorting failed'; }
     M.busy = false; renderModal();
   }
+});
+
+/* ---------- a collection's own look: label font and colour ---------- */
+/* The label fonts are loaded apart from the previews, so they stay loaded
+   however far the list is scrolled. */
+const LBL = { ready: new Map(), asked: new Set(), loads: new Map(), queue: [], active: 0, io: null, id: null, q: '', coll: '', hist: [], timers: {} };
+/* Loads a face for use in a label, a few at a time. Resolves to whether it worked. */
+function loadLabelFace(face) {
+  if (LBL.ready.has(face.id)) return Promise.resolve(true);
+  if (!LBL.loads.has(face.id)) LBL.loads.set(face.id, new Promise((done) => { LBL.queue.push({ face, done }); pumpLabels(); }));
+  return LBL.loads.get(face.id);
+}
+function pumpLabels() {
+  while (LBL.active < 4 && LBL.queue.length) {
+    const { face, done } = LBL.queue.pop(); // newest first: what was scrolled to last
+    LBL.active++;
+    loadFace(face, 'fflbl' + face.id)
+      .then(({ ff }) => { document.fonts.add(ff); LBL.ready.set(face.id, ff); done(true); }, () => done(false))
+      .finally(() => { LBL.active--; pumpLabels(); });
+  }
+}
+const HUES = ['#e5534b', '#e8833a', '#e0a64e', '#cdbb3a', '#7fb857', '#3fb5a3', '#4a9fe0', '#6b7de8', '#a56be0', '#d966b0', '#9aa3ad'];
+const isHue = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
+/* A style attribute carrying a collection's colour, for its dot and its tags. */
+const hueAttr = (c) => (c && isHue(c.color) ? ` style="--cc:${c.color}"` : '');
+/* Which of the family's T / R / B / I picks draws the label: the one chosen, or Regular. */
+function labelPick(c) {
+  const fam = c.font && S.byKey.get(c.font), p = fam && (picks(fam)[c.style || 'r'] || picks(fam).r);
+  return p && p.face.loads !== 3 ? p : null;
+}
+function labelFace(c) { const p = labelPick(c); return p ? p.face : null; }
+function labelCss(c) {
+  const p = labelPick(c), face = p && p.face; if (!face) return '';
+  if (LBL.ready.has(face.id)) return `${fontCss(face, p.w, p.axis).replace("'ff", "'fflbl")};font-weight:400;letter-spacing:0`;
+  if (!LBL.asked.has(face.id)) {
+    LBL.asked.add(face.id);
+    loadLabelFace(face).then((ok) => { if (ok) { renderSide(); refreshCollDialog(); } });
+  }
+  return '';
+}
+const labelStyle = (c) => { const s = labelCss(c); return s ? ` style="${s}"` : ''; };
+/* Lets go of the fonts that were only tried out in the dialog. */
+function pruneLabels() {
+  const used = new Set(S.collections.map(labelFace).filter(Boolean).map((f) => f.id));
+  for (const [id, ff] of LBL.ready) if (!used.has(id)) { document.fonts.delete(ff); LBL.ready.delete(id); LBL.asked.delete(id); LBL.loads.delete(id); }
+  for (const x of LBL.queue.splice(0)) { LBL.loads.delete(x.face.id); LBL.asked.delete(x.face.id); x.done(false); }
+  if (LBL.io) { LBL.io.disconnect(); LBL.io = null; }
+}
+/* Shows the names in the dialog's list each in its own font, in the style
+   picked with T / R / B / I. Only the entries scrolled into view are loaded. */
+function paintLabelList() {
+  const list = $('#lblList'), c = dlgColl(); if (!list || !c) return;
+  if (LBL.io) LBL.io.disconnect();
+  const style = c.style || 'r';
+  LBL.io = new IntersectionObserver((seen) => {
+    for (const e of seen) {
+      if (!e.isIntersecting) continue;
+      const b = e.target; LBL.io.unobserve(b);
+      const fam = S.byKey.get(b.dataset.lblfont), pk = fam && (picks(fam)[style] || picks(fam).r);
+      if (!pk || pk.face.loads === 3) continue;
+      loadLabelFace(pk.face).then((ok) => { if (ok && b.isConnected) b.style.cssText = `${fontCss(pk.face, pk.w, pk.axis).replace("'ff", "'fflbl")};font-weight:400;font-size:16px`; });
+    }
+  }, { root: list, rootMargin: '60px 0px' });
+  for (const b of list.querySelectorAll('[data-lblfont]')) { b.style.cssText = ''; if (b.dataset.lblfont) LBL.io.observe(b); }
+}
+
+/* The dialog: name, colour and label font of one collection. Everything is
+   applied as it is picked, so the left pane shows the result right away. */
+const dlgColl = () => S.collections.find((x) => x.id === LBL.id);
+function collDialog(id) { LBL.id = id; LBL.q = ''; LBL.coll = ''; LBL.hist = []; renderCollDialog(); }
+/* The mouse's Back button in the dialog: the font picked before this one,
+   step by step down to the one the dialog opened with. */
+function labelBack() {
+  const c = dlgColl(); if (!c || !LBL.hist.length) return;
+  setCollLook(c, 'font', LBL.hist.pop(), true);
+  const cur = $('#lblList [aria-pressed=true]'); if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+function labelPickList() {
+  const c = dlgColl(), q = LBL.q.trim().toLowerCase(), MAX = 300; if (!c) return '';
+  // The list can be narrowed to the fonts of one collection ('0': those in none).
+  const inColl = (f) => LBL.coll === '' || (LBL.coll === '0' ? !f.collections.length : f.collections.includes(+LBL.coll));
+  const fams = S.families.filter((f) => !f.loose && inColl(f) && (!q || f.key.includes(q)));
+  return (q || LBL.coll !== '' ? '' : `<button data-lblfont="" aria-pressed="false"><i>The app's own font</i></button>`)
+    + fams.slice(0, MAX).map((f) => `<button data-lblfont="${esc(f.key)}" aria-pressed="${c.font === f.key}">${esc(f.name)}</button>`).join('')
+    + (fams.length > MAX ? `<span class="meta">${fams.length - MAX} more. Type to narrow the list.</span>` : fams.length ? '' : '<span class="meta">No font matches.</span>');
+}
+function renderCollDialog() {
+  const c = dlgColl(), el = $('#modal'); if (!c) return closeModal();
+  el.hidden = false;
+  el.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">Edit collection</h2>
+    <div class="lblprev" id="lblPrev"></div>
+    <label class="destrow"><span>Name</span><input id="collName" value="${esc(c.name)}" spellcheck="false"></label>
+    <p class="errbox" id="collErr" hidden></p>
+    <div class="huerow" role="group" aria-label="Colour"><span>Colour</span><button class="nohue" data-hue="" title="The app's own colour" aria-label="The app's own colour"></button>${HUES.map((h) => `<button data-hue="${h}" style="--cc:${h}" title="${h}" aria-label="Colour ${h}"></button>`).join('')}<input type="color" id="huePick" value="${isHue(c.color) ? c.color : '#e0a64e'}" title="Any other colour" aria-label="Any other colour"></div>
+    <div class="destrow"><span>Font for the name, from your library</span><input id="lblQ" value="${esc(LBL.q)}" placeholder="type part of a font's name" aria-label="Find a font" spellcheck="false">
+      <select id="lblColl" title="Show only the fonts of one collection" aria-label="Show only the fonts of one collection"><option value="">All fonts</option>${shownCollections().map((x) => `<option value="${x.id}"${LBL.coll === String(x.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="0"${LBL.coll === '0' ? ' selected' : ''}>No collection</option></select></div>
+    <div class="lblstyle"><span>Style</span><div class="styles" role="group" aria-label="Style of the font"><button data-lblstyle="t" title="Thin: the family's lightest weight" style="font-weight:200">T</button><button data-lblstyle="r" title="Regular" style="font-weight:400">R</button><button data-lblstyle="b" title="Bold: the family's heaviest weight" style="font-weight:800">B</button><button data-lblstyle="i" title="Italic" style="font-style:italic">I</button></div></div>
+    <div class="picklist" id="lblList">${labelPickList()}</div>
+    <p class="meta">↑ and ↓ step through the fonts. The name at the top, and in the left pane, shows each one as you go.</p>
+    <div class="dbtns"><button class="btn pri" data-close>Done</button></div></div>`;
+  refreshCollDialog(); paintLabelList();
+  $('#lblQ').focus();
+  const cur = $('#lblList [aria-pressed=true]'); if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+function refreshCollDialog() {
+  const c = dlgColl(), prev = $('#lblPrev'); if (!c || !prev) return;
+  prev.style.cssText = isHue(c.color) ? `--cc:${c.color}` : '';
+  prev.innerHTML = `<span class="dot"></span><span class="n" style="${labelCss(c)}">${esc(c.name)}</span><span class="meta">tag on fonts:</span><span class="tag plain${isHue(c.color) ? ' hue' : ''}">${esc(c.name)}</span>`;
+  const fam = c.font && S.byKey.get(c.font), on = fam && picks(fam)[c.style || 'r'] ? c.style || 'r' : 'r';
+  [...$$('#modal [data-lblstyle]')].forEach((b) => { b.disabled = !fam || !picks(fam)[b.dataset.lblstyle]; b.setAttribute('aria-pressed', !!fam && b.dataset.lblstyle === on); });
+  [...$$('#lblList [data-lblfont]')].forEach((b) => b.setAttribute('aria-pressed', !!c.font && b.dataset.lblfont === c.font));
+  [...$$('#modal [data-hue]')].forEach((b) => b.setAttribute('aria-pressed', !!c.color && b.dataset.hue === c.color));
+}
+/* Applies a font or colour at once and stores it a moment later, so holding
+   an arrow key down does not write for every font passed. */
+function setCollLook(c, what, value, back) {
+  if (what === 'font' && !back && value !== c.font) LBL.hist.push(c.font);
+  c[what] = value; renderSide(); refreshCollDialog(); if (what === 'style') paintLabelList();
+  const hue = what === 'color', k = (hue ? 'color' : 'font') + c.id;
+  clearTimeout(LBL.timers[k]);
+  LBL.timers[k] = setTimeout(() => (hue ? invoke('set_collection_color', { id: c.id, color: c.color }) : invoke('set_collection_font', { id: c.id, font: c.font, style: c.style || '' })).catch(showError), 200);
+}
+$('#modal').addEventListener('input', (e) => {
+  const c = dlgColl(); if (!c) return;
+  if (e.target.id === 'lblQ' || e.target.id === 'lblColl') { LBL.q = $('#lblQ').value; LBL.coll = $('#lblColl').value; $('#lblList').innerHTML = labelPickList(); paintLabelList(); }
+  if (e.target.id === 'huePick') setCollLook(c, 'color', e.target.value);
+});
+$('#modal').addEventListener('click', (e) => {
+  const c = dlgColl(); if (!c) return;
+  let b;
+  if ((b = e.target.closest('[data-lblfont]'))) setCollLook(c, 'font', b.dataset.lblfont);
+  else if ((b = e.target.closest('[data-hue]'))) setCollLook(c, 'color', b.dataset.hue);
+  else if ((b = e.target.closest('[data-lblstyle]'))) setCollLook(c, 'style', b.dataset.lblstyle);
+});
+$('#modal').addEventListener('change', async (e) => {
+  if (e.target.id !== 'collName') return;
+  const c = dlgColl(), name = e.target.value.trim(); if (!c) return;
+  if (!name || name === c.name) { e.target.value = c.name; return; }
+  try {
+    await invoke('rename_collection', { id: c.id, name }); c.name = name;
+    if ($('#modal').hidden) return renderAll();
+    $('#collErr').hidden = true; renderSide(); refreshCollDialog();
+  } catch (err) {
+    const msg = String(err).includes('UNIQUE') ? 'A collection with that name already exists' : (typeof err === 'string' ? err : (err && err.message) || 'Could not rename the collection');
+    const box = $('#collErr'); if (box) { box.textContent = msg; box.hidden = false; } else showError(msg);
+  }
+});
+$('#modal').addEventListener('keydown', (e) => {
+  const c = dlgColl(); if (!c) return;
+  if (e.key === 'Enter' && e.target.id === 'collName') return e.target.blur();
+  if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || ['collName', 'huePick', 'lblColl'].includes(e.target.id)) return;
+  const list = [...$$('#lblList [data-lblfont]')]; if (!list.length) return;
+  e.preventDefault();
+  const at = list.findIndex((b) => b.dataset.lblfont === c.font);
+  const next = list[clamp(at + (e.key === 'ArrowDown' ? 1 : -1), 0, list.length - 1)];
+  setCollLook(c, 'font', next.dataset.lblfont); next.scrollIntoView({ block: 'nearest' });
 });
 
 /* ---------- collections ---------- */
@@ -984,7 +1167,8 @@ function renderDetail() {
       <section><h3 class="sec">File</h3>${dl([['Format', i.format], ['File', file], ['Size', fmtBytes(i.file_size)], ['Folder', fam.dropped ? '' : dir]])}</section>
       <section><h3 class="sec">OpenType features</h3><div class="feats">${i.features.length ? i.features.map((x) => `<code>${esc(x)}</code>`).join('') : '<span class="meta">None</span>'}</div></section>`;
   }
-  el.innerHTML = `<div class="dhead"><button class="btn" data-back><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Library</button><span class="crumb">${esc(fam.name)} / ${esc(f.variable ? (f.italic ? 'Variable Italic' : 'Variable') : f.subfamily)}</span><span class="spacer"></span>
+  el.innerHTML = `<div class="dhead" data-tauri-drag-region><button class="btn" data-back><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Library</button><span class="crumb" data-tauri-drag-region>${esc(fam.name)} / ${esc(f.variable ? (f.italic ? 'Variable Italic' : 'Variable') : f.subfamily)}</span><span class="spacer" data-tauri-drag-region></span>
+      <button class="btn" data-popout title="Open this font in a window of its own"${!TAURI || fam.loose ? ' hidden' : ''}><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>Pop out</button>
       <button class="btn" data-reveal${fam.dropped ? ' hidden' : ''}><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>${REVEAL_LABEL}</button></div>
     <div class="hero"><h1 class="sample${pend}" data-face="${f.id}" ${st.replace('style="', `style="${fitBox(f, 64, 1.15)};`)}>${esc(fam.name)}</h1>
       <div class="hrow"><span class="k">Style</span>${faces.map((x) => `<button class="pill" data-faceid="${x.id}" aria-pressed="${x.id === f.id}">${esc(x.variable ? (x.italic ? 'Variable Italic' : 'Variable') : x.subfamily || wname(x.weight))}</button>`).join('')}</div>
@@ -996,7 +1180,7 @@ function renderDetail() {
         <button class="btn" data-sortfam title="Move this family's font files on disk into a folder named after the family">Move to family folder…</button></div>`}
       ${fam.loose ? `<div class="hrow"><span class="k">Library</span><span class="meta">${fam.dropped ? 'Dropped file, not in your library.' : 'Not in your library.'}</span>${fam.dropped ? '' : '<button class="btn" data-addloose>Add its folder to the library</button>'}</div>` : `
       <div class="hrow"><span class="k">Category</span><select id="catSel" aria-label="Category"><option value="">auto (from font)</option>${CATS.map((c) => `<option${fam.category_manual && fam.category === c ? ' selected' : ''}>${c}</option>`).join('')}</select><span class="meta">${fam.category_manual ? '' : 'read as ' + fam.category}</span></div>
-      <div class="hrow"><span class="k">Collections</span>${S.collections.map((c) => `<button class="chip" data-toggle="${c.id}" aria-pressed="${fam.collections.includes(c.id)}">${esc(c.name)}</button>`).join('') || '<span class="meta">No collections yet</span>'}</div>`}</div>
+      <div class="hrow"><span class="k">Collections</span>${shownCollections().map((c) => `<button class="chip${isHue(c.color) ? ' hue' : ''}"${hueAttr(c)} data-toggle="${c.id}" aria-pressed="${fam.collections.includes(c.id)}">${esc(c.name)}</button>`).join('') || '<span class="meta">No collections yet</span>'}</div>`}</div>
     <div class="dbody"><div class="dmain">
       <div class="box spec sample${pend}" data-face="${f.id}" style="${dFont()}"><div class="aa" style="${fitBox(f, 150, 1)}">Aa</div><div class="abc" style="${fitBox(f, 32, 1.6)}"><div>ABCDEFGHIJKLMNOPQRSTUVWXYZ</div><div>abcdefghijklmnopqrstuvwxyz</div><div>0123456789 !?&amp;@#%(){}[]</div></div></div>
       <div><h3 class="sec">Waterfall${scaledNote(f) ? ' <span style="text-transform:none;letter-spacing:0">' + scaledNote(f) + ', so the sizes on the left are nominal</span>' : ''}</h3>${[12, 16, 20, 24, 32, 48, 72, 96].map((n) => `<div class="wf"><span>${n}</span><div class="sample" ${st.replace('style="', `style="${fitBox(f, n, 1.3)};`)}>${esc(sampleText())}</div></div>`).join('')}</div>
@@ -1019,7 +1203,8 @@ function applyAxes() {
 const sc = $('#scroll');
 let raf = 0;
 sc.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderRows(false); }); });
-new ResizeObserver(() => { if (!S.open) { metrics(); renderRows(true); } }).observe(sc);
+// The top bar wrapping onto a second line moves the list down; the A-Z strip follows it.
+new ResizeObserver(() => { if (!S.open) { metrics(); renderRows(true); $('#alpha').style.top = sc.offsetTop + 8 + 'px'; } }).observe(sc);
 
 sc.addEventListener('click', (e) => {
   if (e.target.closest('[data-addfolder]')) return addFolder().catch(showError);
@@ -1047,13 +1232,44 @@ sc.addEventListener('dragstart', (e) => {
   $('#dropHint').textContent = n > 1 ? `Drop to tag ${n} checked fonts` : 'Drop on a collection to tag it';
 });
 document.addEventListener('dragend', () => {
-  dragKey = null; document.body.classList.remove('dragging'); $$('.drag').forEach((x) => x.classList.remove('drag')); $$('.over').forEach((x) => x.classList.remove('over'));
+  const moved = S.dragColl;
+  dragKey = null; S.dragColl = null; document.body.classList.remove('dragging'); $$('.drag').forEach((x) => x.classList.remove('drag')); $$('.over').forEach((x) => x.classList.remove('over')); clearDropMark();
   $('#dropHint').textContent = 'Drag fonts onto a collection to tag them.';
+  if (moved) renderSide();
 });
 const colls = $('#colls');
-colls.addEventListener('dragover', (e) => { const c = e.target.closest('[data-coll]'); if (!c || !dragKey) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $$('.over').forEach((x) => x !== c && x.classList.remove('over')); c.classList.add('over'); });
-colls.addEventListener('dragleave', (e) => { const c = e.target.closest('[data-coll]'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('over'); });
-colls.addEventListener('drop', (e) => { const c = e.target.closest('[data-coll]'); if (!c || !dragKey) return; e.preventDefault(); tagFamilies(+c.dataset.coll, dragKey).catch(showError); });
+function clearDropMark() { $$('.above,.below', colls).forEach((x) => x.classList.remove('above', 'below')); }
+/* Dragging a collection itself (own order only) moves it in the list. */
+colls.addEventListener('dragstart', (e) => {
+  const c = e.target.closest('[data-coll]'); if (!c || S.collSort !== 'custom') return;
+  S.dragColl = +c.dataset.coll; e.dataTransfer.setData('text/plain', c.dataset.coll); e.dataTransfer.effectAllowed = 'move';
+  c.classList.add('drag');
+});
+colls.addEventListener('dragover', (e) => {
+  const c = e.target.closest('[data-coll]'); if (!c) return;
+  if (S.dragColl) {
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move'; clearDropMark();
+    if (+c.dataset.coll === S.dragColl) return;
+    const r = c.getBoundingClientRect();
+    c.classList.add(e.clientY > r.top + r.height / 2 ? 'below' : 'above');
+    return;
+  }
+  if (!dragKey) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $$('.over').forEach((x) => x !== c && x.classList.remove('over')); c.classList.add('over');
+});
+colls.addEventListener('dragleave', (e) => { const c = e.target.closest('[data-coll]'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('over', 'above', 'below'); });
+colls.addEventListener('drop', (e) => {
+  const c = e.target.closest('[data-coll]'); if (!c) return;
+  if (S.dragColl) {
+    e.preventDefault();
+    const id = S.dragColl, after = c.classList.contains('below');
+    S.dragColl = null; clearDropMark();
+    if (+c.dataset.coll !== id) moveCollection(id, +c.dataset.coll, after).catch(showError);
+    return;
+  }
+  if (!dragKey) return;
+  e.preventDefault(); tagFamilies(+c.dataset.coll, dragKey).catch(showError);
+});
 
 $('#side').addEventListener('click', async (e) => {
   try {
@@ -1066,13 +1282,14 @@ $('#side').addEventListener('click', async (e) => {
       if (b.dataset.rmfolder) await invoke('remove_folder', { id: +b.dataset.rmfolder }); else await invoke('delete_collection', { id: +b.dataset.rmcoll });
       return reload();
     }
-    if ((b = t.closest('[data-rename]'))) { S.renaming = +b.dataset.rename; return renderSide(); }
+    if ((b = t.closest('[data-editcoll]'))) return collDialog(+b.dataset.editcoll);
     if (t.closest('[data-all]')) { S.colls.clear(); return setFilter({ cat: null, folder: null }); }
     if ((b = t.closest('[data-collmode]'))) {
       S.collMode = b.dataset.collmode; save();
       if (S.collMode === 'one' && S.colls.size > 1) { const keep = S.colls.has(S.lastColl) ? S.lastColl : [...S.colls][0]; S.colls.clear(); S.colls.add(keep); }
       return setFilter({});
     }
+    if ((b = t.closest('[data-collsort]'))) { S.collSort = b.dataset.collsort; save(); renderSide(); if (S.open) renderDetail(); return; }
     if ((b = t.closest('[data-folder]'))) { const id = +b.dataset.folder; return setFilter({ folder: S.folder === id ? null : id }); }
     if (t.closest('[data-nocoll]')) { pickCollection(0, e.ctrlKey || e.metaKey); return setFilter({}); }
     if ((b = t.closest('[data-coll]'))) { pickCollection(+b.dataset.coll, e.ctrlKey || e.metaKey); return setFilter({}); }
@@ -1081,20 +1298,28 @@ $('#side').addEventListener('click', async (e) => {
 });
 $('#side').addEventListener('keydown', async (e) => {
   const t = e.target;
-  if (t.id === 'newColl' || t.id === 'renameColl') {
-    if (e.key === 'Escape') { S.addingColl = false; S.renaming = null; return renderSide(); }
+  if (t.id === 'newColl') {
+    if (e.key === 'Escape') { S.addingColl = false; return renderSide(); }
     if (e.key === 'Enter') t.blur();
+  } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && t.matches('[data-coll]') && S.collSort === 'custom') {
+    // Alt+arrow moves the focused collection, for those not using a mouse.
+    e.preventDefault();
+    const id = +t.dataset.coll, down = e.key === 'ArrowDown', other = S.collections[S.collections.findIndex((c) => c.id === id) + (down ? 1 : -1)];
+    if (!other) return;
+    const done = moveCollection(id, other.id, down);
+    const el = $(`#colls [data-coll="${id}"]`); if (el) el.focus();
+    await done.catch(showError);
   } else if ((e.key === 'Enter' || e.key === ' ') && t.matches('[role=button]')) { e.preventDefault(); t.click(); }
 });
 $('#side').addEventListener('focusout', async (e) => {
   const t = e.target, name = (t.value || '').trim();
   try {
     if (t.id === 'newColl' && S.addingColl) { S.addingColl = false; if (name) await invoke('create_collection', { name }); await reload(); }
-    else if (t.id === 'renameColl' && S.renaming) { const id = S.renaming; S.renaming = null; if (name) await invoke('rename_collection', { id, name }); await reload(); }
   } catch (err) { showError(String(err).includes('UNIQUE') ? 'A collection with that name already exists' : err); renderSide(); }
 });
 $('#addColl').onclick = () => { S.collapsed.collections = false; S.addingColl = true; renderSide(); };
 $('#addFolder').onclick = () => addFolder().catch(showError);
+$('#sideToggle').onclick = $('#sideHide').onclick = () => { S.sideHidden = !S.sideHidden; save(); renderSide(); renderAlpha(); if (!S.open) relayout(true); };
 $('#rescanAll').onclick = async () => { try { S.folders.forEach((f) => S.scanning.add(f.id)); renderSide(); renderStatus(); await invoke('rescan', { folderId: null }); if (!TAURI) await reload(); } catch (err) { showError(err); } };
 $('#themeLight').onclick = () => { S.theme = 'light'; save(); renderBar(); };
 $('#themeDark').onclick = () => { S.theme = 'dark'; save(); renderBar(); };
@@ -1116,6 +1341,7 @@ $('#bar').addEventListener('click', (e) => {
 $('#cmpHide').onclick = () => { S.hideOthers = !S.hideOthers; refilter(); renderBar(); renderStatus(); relayout(false); };
 $('#cmpSort').onclick = () => sortDialog();
 $('#cmpMarry').onclick = () => marryDialog();
+$('#cmpAll').onclick = () => { for (const f of S.rows) S.checked.add(f.key); renderBar(); renderStatus(); relayout(true); };
 $('#cmpClear').onclick = () => { S.checked.clear(); S.hideOthers = false; refilter(); renderBar(); renderStatus(); relayout(true); };
 
 const det = $('#detail');
@@ -1124,6 +1350,7 @@ det.addEventListener('click', async (e) => {
     let b;
     if (e.target.closest('[data-back]')) { S.open = null; return renderAll(); }
     if (e.target.closest('[data-popterm]')) { TermTheme.load(invoke).then(applyTermTheme); await popOutTerminal(); return showInTerminal(S.byKey.get(S.open), D.face, D.axes); }
+    if (e.target.closest('[data-popout]')) return await invoke('popout', { key: S.open, face: D.face ? D.face.id : null });
     if (e.target.closest('[data-reveal]')) return await invoke('reveal', { path: D.face.path });
     if ((b = e.target.closest('[data-url]'))) { e.preventDefault(); return await openUrl(b.dataset.url); }
     if (e.target.closest('[data-websearch]')) {
@@ -1203,7 +1430,7 @@ document.addEventListener('drop', (e) => {
   openDropped(file).catch(showError);
 });
 /* The mouse's Back button returns from a font page to the library. */
-document.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); if (S.open) { S.open = null; renderAll(); } } });
+document.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); if (LBL.id != null) return labelBack(); if (S.open) { S.open = null; renderAll(); } } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) { if (!M.busy) closeModal(); return; } if (e.key === 'Escape' && S.open && !e.target.matches('input,select')) { S.open = null; renderAll(); } });
 
 if (TAURI) {
@@ -1228,4 +1455,6 @@ if (TAURI) {
 } else {
   $('#winctl').hidden = true;
 }
-reload().then(async () => { const p = TAURI && (await invoke('take_opened')); if (p) await openLoose(p); }).catch(showError);
+reload().then(async () => {
+  if (POP) { const fam = S.byKey.get(POP.key); if (fam) await openFamily(POP.key, fam.faces.find((x) => x.id === POP.face)); return; }
+  const p = TAURI && (await invoke('take_opened')); if (p) await openLoose(p); }).catch(showError);

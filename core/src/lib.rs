@@ -87,6 +87,18 @@ pub(crate) fn connect(db_path: &Path) -> Result<Connection> {
     if !has_column(&conn, "family_meta", "link")? {
         conn.execute_batch("ALTER TABLE family_meta ADD COLUMN link TEXT NOT NULL DEFAULT '';")?;
     }
+    // The library font a collection's label is shown in (a family key), if any.
+    if !has_column(&conn, "collections", "font")? {
+        conn.execute_batch("ALTER TABLE collections ADD COLUMN font TEXT NOT NULL DEFAULT '';")?;
+    }
+    // Which style of that family: t, r, b or i (thin, regular, bold, italic).
+    if !has_column(&conn, "collections", "style")? {
+        conn.execute_batch("ALTER TABLE collections ADD COLUMN style TEXT NOT NULL DEFAULT '';")?;
+    }
+    // A colour of its own for a collection's dot and tags (#rrggbb), if any.
+    if !has_column(&conn, "collections", "color")? {
+        conn.execute_batch("ALTER TABLE collections ADD COLUMN color TEXT NOT NULL DEFAULT '';")?;
+    }
     Ok(conn)
 }
 
@@ -236,6 +248,12 @@ pub struct Folder {
 pub struct Collection {
     pub id: i64,
     pub name: String,
+    /// Key of the library family its label is shown in; empty for the app's own font.
+    pub font: String,
+    /// Which style of that family: "t", "r", "b" or "i"; empty means regular.
+    pub style: String,
+    /// Its own colour as #rrggbb; empty for the app's accent colour.
+    pub color: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -345,6 +363,7 @@ impl Library {
         for (old, news) in moves {
             for new in news.iter().filter(|n| **n != old) {
                 tx.execute("INSERT OR IGNORE INTO family_tags(collection_id, family_key) SELECT collection_id, ?1 FROM family_tags WHERE family_key=?2", params![new, old])?;
+                tx.execute("UPDATE collections SET font=?1 WHERE font=?2", params![new, old])?;
                 tx.execute("INSERT OR IGNORE INTO family_override(family_key, category) SELECT ?1, category FROM family_override WHERE family_key=?2", params![new, old])?;
                 tx.execute("INSERT OR IGNORE INTO family_meta(family_key, approved, license, link) SELECT ?1, approved, license, link FROM family_meta WHERE family_key=?2", params![new, old])?;
             }
@@ -433,8 +452,8 @@ impl Library {
     }
 
     pub fn collections(&self) -> Result<Vec<Collection>> {
-        let mut st = self.conn.prepare("SELECT id, name FROM collections ORDER BY pos, id")?;
-        let rows = st.query_map([], |r| Ok(Collection { id: r.get(0)?, name: r.get(1)? }))?;
+        let mut st = self.conn.prepare("SELECT id, name, font, style, color FROM collections ORDER BY pos, id")?;
+        let rows = st.query_map([], |r| Ok(Collection { id: r.get(0)?, name: r.get(1)?, font: r.get(2)?, style: r.get(3)?, color: r.get(4)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -452,6 +471,35 @@ impl Library {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "collection needs a name");
         self.conn.execute("UPDATE collections SET name=?2 WHERE id=?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// Sets the library family a collection's label is shown in; an empty
+    /// key goes back to the app's own font.
+    /// `style` picks the family's thin, regular, bold or italic ("t", "r",
+    /// "b", "i"; empty for regular).
+    pub fn set_collection_font(&self, id: i64, font: &str, style: &str) -> Result<()> {
+        anyhow::ensure!(matches!(style, "" | "t" | "r" | "b" | "i"), "not a style");
+        self.conn.execute("UPDATE collections SET font=?2, style=?3 WHERE id=?1", params![id, font, style])?;
+        Ok(())
+    }
+
+    /// Gives a collection a colour of its own (#rrggbb); an empty string
+    /// goes back to the app's accent colour.
+    pub fn set_collection_color(&self, id: i64, color: &str) -> Result<()> {
+        let hex = color.strip_prefix('#').unwrap_or("x");
+        anyhow::ensure!(color.is_empty() || (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())), "not a colour");
+        self.conn.execute("UPDATE collections SET color=?2 WHERE id=?1", params![id, color])?;
+        Ok(())
+    }
+
+    /// Stores a hand-made order: collections come back in the order of `ids`.
+    pub fn reorder_collections(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE collections SET pos=?2 WHERE id=?1", params![id, i as i64 + 1])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
