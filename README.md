@@ -240,3 +240,25 @@ The interface in a normal browser, without building the app:
 ## What's next
 
 Parked ideas are in `ROADMAP.md`.
+
+## Releases for Windows, macOS and Linux
+
+`.github/workflows/release.yml` lets GitHub build the app for all three
+systems, so no download has to come from a private PC.
+
+1. Set the new version number in `src-tauri/tauri.conf.json` (and, to keep
+   them the same, in `src-tauri/Cargo.toml` and `package.json`) and commit.
+2. Tag that commit with the same number and push the tag:
+
+       git tag v0.2.0
+       git push origin v0.2.0
+
+   (Or start it by hand: Actions tab, "release", "Run workflow".)
+3. After about 15 minutes a **draft** release holds the downloads: a Windows
+   installer, a macOS disk image for Apple Silicon and Intel, and Linux
+   `.deb`, `.rpm` and AppImage files. Check it and press "Publish release".
+
+The macOS build is signed ad hoc, not with a paid Apple developer
+certificate, so macOS asks its user to allow the app once under Privacy &
+Security. Opening a font file with the app ("Open with") works on Windows
+and Linux only for now.

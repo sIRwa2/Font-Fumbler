@@ -1,0 +1,74 @@
+# Builds Font Fumbler for Windows, macOS and Linux and collects the results
+# in a draft release.
+#
+# Runs when a version tag is pushed (v0.1.0, v0.2.0 ...), or by hand from the
+# Actions tab ("Run workflow"). The version in src-tauri/tauri.conf.json
+# names the release. The release stays a draft until it is published by hand.
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            platform: windows-latest
+            args: '--bundles nsis'
+          - name: macOS (Apple Silicon and Intel)
+            platform: macos-latest
+            args: '--target universal-apple-darwin --bundles app,dmg'
+          - name: Linux
+            platform: ubuntu-22.04
+            args: '--bundles deb,rpm,appimage'
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries (Linux only)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # The universal macOS build needs both processor targets.
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install the Tauri command-line tool
+        run: npm ci
+
+      - name: Build and attach to the draft release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 'Font Fumbler v__VERSION__'
+          releaseBody: 'Downloads for Windows, macOS and Linux are listed under Assets.'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

@@ -34,7 +34,14 @@ fn save_fumble(state: &AppState) {
     }
 }
 
-/// Where Windows keeps installed fonts: for everyone, and for this user.
+/// The command that opens a folder or link in the desktop's own program.
+/// Not used on Windows.
+#[cfg(not(target_os = "windows"))]
+fn opener() -> &'static str {
+    if cfg!(target_os = "macos") { "open" } else { "xdg-open" }
+}
+
+/// Where the system keeps installed fonts: for everyone, and for this user.
 fn installed_font_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if cfg!(target_os = "windows") {
@@ -44,10 +51,18 @@ fn installed_font_dirs() -> Vec<PathBuf> {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             dirs.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
         }
+    } else if cfg!(target_os = "macos") {
+        dirs.push(PathBuf::from("/System/Library/Fonts"));
+        dirs.push(PathBuf::from("/Library/Fonts"));
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join("Library").join("Fonts"));
+        }
     } else {
         dirs.push(PathBuf::from("/usr/share/fonts"));
+        dirs.push(PathBuf::from("/usr/local/share/fonts"));
         if let Some(home) = std::env::var_os("HOME") {
-            dirs.push(PathBuf::from(home).join(".fonts"));
+            dirs.push(PathBuf::from(&home).join(".fonts"));
+            dirs.push(PathBuf::from(&home).join(".local").join("share").join("fonts"));
         }
     }
     dirs
@@ -297,7 +312,7 @@ fn open_themes_folder(app: AppHandle) -> R<()> {
     #[cfg(target_os = "windows")]
     std::process::Command::new("explorer").arg(&dir).spawn().map_err(e)?;
     #[cfg(not(target_os = "windows"))]
-    std::process::Command::new("xdg-open").arg(&dir).spawn().map_err(e)?;
+    std::process::Command::new(opener()).arg(&dir).spawn().map_err(e)?;
     Ok(())
 }
 
@@ -339,7 +354,7 @@ fn open_url(url: String) -> R<()> {
     #[cfg(target_os = "windows")]
     std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn().map_err(e)?;
     #[cfg(not(target_os = "windows"))]
-    std::process::Command::new("xdg-open").arg(&url).spawn().map_err(e)?;
+    std::process::Command::new(opener()).arg(&url).spawn().map_err(e)?;
     Ok(())
 }
 
@@ -471,8 +486,13 @@ fn reveal(path: String) -> R<()> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let dir = Path::new(&path).parent().unwrap_or(Path::new("/"));
-        std::process::Command::new("xdg-open").arg(dir).spawn().map_err(e)?;
+        if cfg!(target_os = "macos") {
+            // Finder can show the file itself, selected.
+            std::process::Command::new("open").arg("-R").arg(&path).spawn().map_err(e)?;
+        } else {
+            let dir = Path::new(&path).parent().unwrap_or(Path::new("/"));
+            std::process::Command::new(opener()).arg(dir).spawn().map_err(e)?;
+        }
     }
     Ok(())
 }

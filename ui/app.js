@@ -341,6 +341,9 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// What the file manager is called here.
+const REVEAL_LABEL = /Mac/i.test(navigator.platform) ? 'Show in Finder' : /Win/i.test(navigator.platform) ? 'Show in Explorer' : 'Show in folder';
+
 /* ---------- sidebar ---------- */
 function renderSide() {
   renderNames();
@@ -402,7 +405,9 @@ function renderBar() {
   $('#themeDark').setAttribute('aria-pressed', S.theme === 'dark');
   document.body.dataset.theme = S.theme;
   const n = S.checked.size;
-  $('#compare').hidden = !n || !!S.open;
+  // The strip is always there above the list: empty it is a handle to move
+  // the window by, and ticking a font does not push the list down.
+  $('#compare').hidden = !!S.open; $('#compare').classList.toggle('idle', !n);
   $('#cmpCount').textContent = n + (n === 1 ? ' font checked' : ' fonts checked');
   $('#cmpHint').textContent = S.hideOthers ? 'Showing checked fonts only' : 'Check more, then hide the rest to compare';
   $('#cmpMarry').hidden = n < 2;
@@ -980,7 +985,7 @@ function renderDetail() {
       <section><h3 class="sec">OpenType features</h3><div class="feats">${i.features.length ? i.features.map((x) => `<code>${esc(x)}</code>`).join('') : '<span class="meta">None</span>'}</div></section>`;
   }
   el.innerHTML = `<div class="dhead"><button class="btn" data-back><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Library</button><span class="crumb">${esc(fam.name)} / ${esc(f.variable ? (f.italic ? 'Variable Italic' : 'Variable') : f.subfamily)}</span><span class="spacer"></span>
-      <button class="btn" data-reveal${fam.dropped ? ' hidden' : ''}><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>Show in Explorer</button></div>
+      <button class="btn" data-reveal${fam.dropped ? ' hidden' : ''}><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>${REVEAL_LABEL}</button></div>
     <div class="hero"><h1 class="sample${pend}" data-face="${f.id}" ${st.replace('style="', `style="${fitBox(f, 64, 1.15)};`)}>${esc(fam.name)}</h1>
       <div class="hrow"><span class="k">Style</span>${faces.map((x) => `<button class="pill" data-faceid="${x.id}" aria-pressed="${x.id === f.id}">${esc(x.variable ? (x.italic ? 'Variable Italic' : 'Variable') : x.subfamily || wname(x.weight))}</button>`).join('')}</div>
       ${i && i.axes.length ? `<div class="hrow"><span class="k">Axes</span>${i.axes.map((a) => `<label class="axis"><code>${esc(a.tag)}</code><input type="range" data-axis="${esc(a.tag)}" min="${a.min}" max="${a.max}" step="${a.max - a.min > 20 ? 1 : 0.01}" value="${D.axes[a.tag]}"><output>${D.axes[a.tag]}</output></label>`).join('')}</div>` : ''}
