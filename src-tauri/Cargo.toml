@@ -1,6 +1,6 @@
 [package]
 name = "font-fumbler"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "A font viewer: browse big font folders, tag families into collections, inspect every detail"
 

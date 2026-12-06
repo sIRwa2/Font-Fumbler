@@ -352,6 +352,8 @@ select.tpop{max-width:170px;padding:0 4px}
 button.link{background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
 button.link:hover{color:var(--acc,inherit);text-decoration-style:solid}
 /* font page: sidebar shows only font names */
+#sidefoot{flex:none;position:sticky;bottom:-12px;z-index:2;margin:auto -10px -12px;padding:8px 12px 12px;background:var(--side);border-top:1px solid var(--line)}
+#appVer{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
 #side.listing>section,#side.listing>#sidefoot{display:none}
 #names{display:block;padding:0 0 6px;animation:namesIn .22s ease-out}
 #namesList{display:flex;flex-direction:column;gap:1px}

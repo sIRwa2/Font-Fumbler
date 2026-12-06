@@ -1436,6 +1436,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mod
 if (TAURI) {
   const win = TAURI.window.getCurrentWindow();
   $('#winMin').onclick = () => win.minimize();
+  TAURI.app.getVersion().then((v) => { $('#appVer').textContent = 'v' + v; }).catch(() => {});
   $('#winMax').onclick = () => win.toggleMaximize();
   $('#winClose').onclick = () => win.close();
   let lastReload = 0;
