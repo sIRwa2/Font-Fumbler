@@ -120,6 +120,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0;
 .lab{flex:none;width:104px;font-size:11px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .txt{flex:1;min-width:0;white-space:nowrap;overflow-x:clip;overflow-y:visible;text-overflow:ellipsis;color:var(--strong);font-synthesis:none;font-weight:normal;font-style:normal;line-height:inherit}
 .txt.pending{opacity:.18}
+.txt.pending,.card .big.pending{font-family:inherit!important}
 .txt.failed,.none{font:12px/1.4 "Segoe UI",system-ui,sans-serif!important;color:var(--faint);opacity:1}
 .card:hover{border-color:var(--faint)}
 .card{cursor:pointer;position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
@@ -356,7 +357,14 @@ button.link{background:none;border:0;padding:0;color:inherit;font:inherit;font-w
 button.link:hover{color:var(--acc,inherit);text-decoration-style:solid}
 /* font page: sidebar shows only font names */
 #sidefoot{flex:none;position:sticky;bottom:-12px;z-index:2;margin:auto -10px -12px;padding:8px 12px 12px;background:var(--side);border-top:1px solid var(--line)}
-#appVer{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+#appVer{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums;padding:3px 6px;margin-left:-4px;border-radius:5px}
+#appVer:hover{background:var(--hover);color:var(--text)}
+#sidefoot .spacer{flex:1}
+.clog{margin:0 0 14px}
+.clog h3{margin:0 0 4px;font-size:13px;font-weight:600}
+.clog h3 small{font-weight:400;color:var(--dim);margin-left:6px}
+.clog h3 .tag{margin-left:6px}
+.clog ul{margin:0;padding-left:18px;line-height:1.5;color:var(--text)}
 #side.listing>section,#side.listing>#sidefoot{display:none}
 #names{display:block;padding:0 0 6px;animation:namesIn .22s ease-out}
 #namesList{display:flex;flex-direction:column;gap:1px}

@@ -1,13 +1,14 @@
-# Builds Font Fumbler for Windows, macOS and Linux and collects the results
-# in a draft release.
+# Builds Font Fumbler for Windows, macOS and Linux, collects the results in a
+# draft release, and publishes it once all three builds have succeeded.
 #
 # Runs when a version tag is pushed (v0.1.0, v0.2.0 ...), or by hand from the
 # Actions tab ("Run workflow"). The version in src-tauri/tauri.conf.json
-# names the release. The release stays a draft until it is published by hand.
+# names the release.
 #
 # Each build also adds signed update files and a latest.json to the release.
-# Installed copies look at the newest published release, so publishing the
-# draft is what offers the update to users.
+# Installed copies look at the newest published release, so the publish step
+# at the end is what offers the update to users. If any build fails, the
+# release stays a draft and nobody is offered anything.
 name: release
 
 on:
@@ -79,3 +80,19 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Turn the draft into the latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          gh release edit "v$version" --draft=false --latest

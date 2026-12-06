@@ -515,6 +515,12 @@ fn load_file(state: &AppState, path: &str) -> R<Arc<formats::Opened>> {
     Ok(data)
 }
 
+/// The stand-in font that draws a dash for characters a font lacks.
+#[tauri::command]
+fn placeholder_font(text: String) -> R<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(ff_core::bdf::placeholder_font(&text).map_err(e)?))
+}
+
 /// Raw font data for the preview. Collection files are cut down to one face.
 #[tauri::command]
 async fn font_bytes(state: State<'_, AppState>, path: String, index: u32, repair: Option<bool>) -> R<tauri::ipc::Response> {
@@ -698,6 +704,7 @@ fn main() {
             sort_families,
             bin_duplicates,
             font_bytes,
+            placeholder_font,
             face_details,
             glyph_info,
             take_opened,

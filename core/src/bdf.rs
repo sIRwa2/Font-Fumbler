@@ -312,3 +312,40 @@ fn rects(rows: &[Vec<u8>], (w, h, xoff, yoff): (i32, i32, i32, i32)) -> Vec<(i32
     }
     out
 }
+
+/// A stand-in font for the previews: every character it holds draws as a
+/// short dash. Listed after a font, it shows where that font has nothing to
+/// draw, instead of a system font quietly filling in. Holds common Latin,
+/// Greek, Cyrillic and symbol characters plus those of `text`, in both
+/// letter cases.
+pub fn placeholder_font(text: &str) -> Result<Vec<u8>> {
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+    let ranges = [(0x21u32, 0x7E), (0xA1, 0x24F), (0x370, 0x3FF), (0x400, 0x4FF), (0x2010, 0x2027), (0x2030, 0x205E), (0x20A0, 0x20BF), (0x2100, 0x214F), (0x2190, 0x22FF)];
+    let mut cps: BTreeSet<u32> = ranges.iter().flat_map(|&(a, b)| a..=b).collect();
+    for c in text.chars().take(4000) {
+        cps.extend(std::iter::once(c).chain(c.to_uppercase()).chain(c.to_lowercase()).map(|x| x as u32));
+    }
+    cps.retain(|&cp| char::from_u32(cp).map_or(false, |c| !c.is_whitespace() && !c.is_control()));
+    let mut bdf = String::from("STARTFONT 2.1\nFONT -ff-Missing-Medium-R-Normal--16-160-75-75-C-80-ISO10646-1\nSIZE 16 75 75\nFONTBOUNDINGBOX 8 16 0 -4\nSTARTPROPERTIES 3\nFONT_ASCENT 12\nFONT_DESCENT 4\nPIXEL_SIZE 16\nENDPROPERTIES\n");
+    let _ = writeln!(bdf, "CHARS {}", cps.len());
+    for cp in cps {
+        let _ = write!(bdf, "STARTCHAR U+{cp:04X}\nENCODING {cp}\nSWIDTH 500 0\nDWIDTH 8 0\nBBX 4 1 2 4\nBITMAP\nF0\nENDCHAR\n");
+    }
+    bdf.push_str("ENDFONT\n");
+    Ok(to_sfnt(bdf.as_bytes())?.0)
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    #[test]
+    fn placeholder_has_a_dash_for_letters_but_not_for_spaces() {
+        let data = super::placeholder_font("Zażółć 漢").unwrap();
+        let face = ttf_parser::Face::parse(&data, 0).unwrap();
+        for c in ['A', 'z', 'é', 'Ж', '漢', 'Ć'] {
+            let g = face.glyph_index(c).unwrap_or_else(|| panic!("no glyph for {c}"));
+            assert!(face.glyph_bounding_box(g).is_some(), "{c} draws nothing");
+        }
+        assert!(face.glyph_index(' ').is_none());
+    }
+}

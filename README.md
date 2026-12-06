@@ -3,6 +3,8 @@
 A font viewer for Windows: point it at a (network) folder full of fonts, tag
 families into collections, compare them, and inspect every detail of a font.
 
+![Font Fumbler showing a list of fonts, each previewed with the same sample sentence](docs/GithubScreen_00.png)
+
 ## Download
 
 Get the newest version from the

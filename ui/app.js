@@ -6,7 +6,7 @@ const TAURI = window.__TAURI__;
 const invoke = TAURI ? TAURI.core.invoke : async (cmd, args) => {
   const r = await fetch('/invoke/' + cmd, { method: 'POST', body: args instanceof Uint8Array ? args : JSON.stringify(args || {}) });
   if (!r.ok) throw await r.text();
-  return cmd === 'font_bytes' ? r.arrayBuffer() : r.json();
+  return cmd === 'font_bytes' || cmd === 'placeholder_font' ? r.arrayBuffer() : r.json();
 };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -96,11 +96,28 @@ function picks(fam) {
   };
   return fam._p;
 }
-function fontCss(face, w, axis) {
+/* A character the font lacks must not be filled in by some system font: it
+   would look like part of the chosen font. 'ffmiss' draws a dash for it.
+   It is built for the common alphabets plus whatever the sample text holds. */
+const MISS = { ff: null, text: null, timer: 0 };
+function loadMissing() {
+  const text = sampleText();
+  if (text === MISS.text) return;
+  MISS.text = text;
+  invoke('placeholder_font', { text }).then((buf) => new FontFace('ffmiss', buf).load()).then((ff) => {
+    if (text !== MISS.text) return; // a newer sample is on its way
+    document.fonts.add(ff);
+    if (MISS.ff) document.fonts.delete(MISS.ff);
+    MISS.ff = ff;
+  }).catch(() => {}); // without it, previews fall back as they used to
+}
+const missingSoon = () => { clearTimeout(MISS.timer); MISS.timer = setTimeout(loadMissing, 250); };
+/* `plain` leaves the dashes out, for text that has to stay readable (names). */
+function fontCss(face, w, axis, plain) {
   const vs = [];
   if (face.variable && face.wght_min !== face.wght_max) vs.push("'wght' " + w);
   if (axis) vs.push(axis);
-  return `font-family:'ff${face.id}'` + (vs.length ? `;font-variation-settings:${vs.join(',')}` : '');
+  return `font-family:'ff${face.id}'${plain ? '' : ",'ffmiss'"}` + (vs.length ? `;font-variation-settings:${vs.join(',')}` : '');
 }
 
 /* ---------- font loading: only what is on screen, a few at a time ---------- */
@@ -682,7 +699,7 @@ function labelPick(c) {
 function labelFace(c) { const p = labelPick(c); return p ? p.face : null; }
 function labelCss(c) {
   const p = labelPick(c), face = p && p.face; if (!face) return '';
-  if (LBL.ready.has(face.id)) return `${fontCss(face, p.w, p.axis).replace("'ff", "'fflbl")};font-weight:400;letter-spacing:0`;
+  if (LBL.ready.has(face.id)) return `${fontCss(face, p.w, p.axis, true).replace("'ff", "'fflbl")};font-weight:400;letter-spacing:0`;
   if (!LBL.asked.has(face.id)) {
     LBL.asked.add(face.id);
     loadLabelFace(face).then((ok) => { if (ok) { renderSide(); refreshCollDialog(); } });
@@ -709,7 +726,7 @@ function paintLabelList() {
       const b = e.target; LBL.io.unobserve(b);
       const fam = S.byKey.get(b.dataset.lblfont), pk = fam && (picks(fam)[style] || picks(fam).r);
       if (!pk || pk.face.loads === 3) continue;
-      loadLabelFace(pk.face).then((ok) => { if (ok && b.isConnected) b.style.cssText = `${fontCss(pk.face, pk.w, pk.axis).replace("'ff", "'fflbl")};font-weight:400;font-size:16px`; });
+      loadLabelFace(pk.face).then((ok) => { if (ok && b.isConnected) b.style.cssText = `${fontCss(pk.face, pk.w, pk.axis, true).replace("'ff", "'fflbl")};font-weight:400;font-size:16px`; });
     }
   }, { root: list, rootMargin: '60px 0px' });
   for (const b of list.querySelectorAll('[data-lblfont]')) { b.style.cssText = ''; if (b.dataset.lblfont) LBL.io.observe(b); }
@@ -850,7 +867,7 @@ const D = { key: null, face: null, info: null, axes: {}, block: 0, cp: 65, glyph
 function fmtBytes(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 function dFont() {
   const f = D.face, vs = Object.entries(D.axes).map(([t, v]) => `'${t}' ${v}`);
-  return `font-family:'ff${f.id}'` + (vs.length ? `;font-variation-settings:${vs.join(',')}` : '');
+  return `font-family:'ff${f.id}','ffmiss'` + (vs.length ? `;font-variation-settings:${vs.join(',')}` : '');
 }
 function blocksFor(ranges) {
   const out = [], other = { name: 'Other', cps: [] };
@@ -1349,7 +1366,8 @@ function clearSearch() { S.q = ''; $('#q').value = ''; $('#qClear').hidden = tru
 $('#qClear').addEventListener('click', (e) => { e.preventDefault(); clearSearch(); });
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.q) { e.stopPropagation(); clearSearch(); } });
 $('#sample').value = S.sample;
-$('#sample').addEventListener('input', (e) => { S.sample = e.target.value; save(); if (S.open) renderDetail(); else renderRows(true); });
+loadMissing();
+$('#sample').addEventListener('input', (e) => { S.sample = e.target.value; save(); missingSoon(); if (S.open) renderDetail(); else renderRows(true); });
 $('#size').addEventListener('input', (e) => { S.size = +e.target.value; save(); $('#sizeVal').textContent = S.size; if (!S.open) relayout(true); });
 $('#bar').addEventListener('click', (e) => {
   let b;
@@ -1457,7 +1475,14 @@ if (TAURI) {
   const win = TAURI.window.getCurrentWindow();
   $('#winMin').onclick = () => win.minimize();
   let appVer = '', verNote = '';
-  const showVer = () => { $('#appVer').textContent = appVer ? 'v' + appVer + (verNote ? ' · ' + verNote : '') : ''; };
+  // The version opens the list of changes; hovering it tells whether it is the newest.
+  const showVer = () => { const b = $('#appVer'); b.hidden = !appVer; b.textContent = 'v' + appVer; b.title = (verNote ? verNote + '. ' : '') + 'Click to see what is new.'; };
+  $('#appVer').onclick = () => {
+    const el = $('#modal'); el.hidden = false;
+    el.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">What's new</h2>
+      ${(window.CHANGELOG || []).map((r) => `<section class="clog"><h3>Version ${esc(r.v)}${r.v === appVer ? '<small>· the one you have</small>' : ''}<small>${esc(r.date)}</small></h3><ul>${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></section>`).join('')}
+      <div class="dbtns"><button class="btn pri" data-close>Close</button></div></div>`;
+  };
   TAURI.app.getVersion().then((v) => { appVer = v; showVer(); }).catch(() => {});
   $('#winMax').onclick = () => win.toggleMaximize();
   $('#winClose').onclick = () => win.close();
@@ -1469,8 +1494,8 @@ if (TAURI) {
     const upd = $('#updBtn');
     let updVer = '';
     invoke('check_update').then((v) => {
-      if (!v) { verNote = "you're up to date"; return showVer(); }
-      verNote = 'update available'; showVer();
+      if (!v) { verNote = "You're up to date"; return showVer(); }
+      verNote = 'Version ' + v + ' is available'; showVer();
       updVer = v; upd.textContent = 'Update to ' + v; upd.title = 'Download version ' + v + ', install it and restart Font Fumbler'; upd.hidden = false;
     }).catch(() => {}); // offline, or no release yet: say nothing
     TAURI.event.listen('update-progress', (e) => { if (upd.disabled) upd.textContent = 'Downloading ' + e.payload + '%'; });

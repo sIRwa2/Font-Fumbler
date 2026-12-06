@@ -91,6 +91,7 @@ fn main() -> anyhow::Result<()> {
                         }
                         return Ok(Err(face));
                     }
+                    "placeholder_font" => return Ok(Err(ff_core::bdf::placeholder_font(&s("text"))?)),
                     "face_details" => {
                         let font = formats::read(Path::new(&s("path")))?;
                         let mut v = serde_json::to_value(meta::read_details(&font.data, n("index") as u32, &font.source)?)?;
