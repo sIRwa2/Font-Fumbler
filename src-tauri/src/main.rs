@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::UpdaterExt;
 
 struct AppState {
     db_path: PathBuf,
@@ -383,6 +384,44 @@ async fn popout(app: AppHandle, key: String, face: Option<i64>) -> R<()> {
     Ok(())
 }
 
+/// Looks for a newer release. Returns its version number, or nothing when
+/// the app is up to date. Development builds never look.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> R<Option<String>> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    let update = app.updater().map_err(e)?.check().await.map_err(e)?;
+    Ok(update.map(|u| u.version))
+}
+
+/// Downloads the newest release, installs it and starts the app again.
+/// Sends "update-progress" (a percentage) while downloading.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> R<()> {
+    let Some(update) = app.updater().map_err(e)?.check().await.map_err(e)? else {
+        return Err("Font Fumbler is already up to date.".into());
+    };
+    let progress = app.clone();
+    let mut got: u64 = 0;
+    let mut last: u64 = 101;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                got += chunk as u64;
+                let pct = total.filter(|t| *t > 0).map_or(0, |t| (got * 100 / t).min(100));
+                if pct != last {
+                    last = pct;
+                    let _ = progress.emit("update-progress", pct);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(e)?;
+    app.restart()
+}
+
 /// Opens a web page in the default browser.
 #[tauri::command]
 fn open_url(url: String) -> R<()> {
@@ -550,6 +589,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -604,6 +644,8 @@ fn main() {
             marry_families,
             set_load_states,
             open_url,
+            check_update,
+            install_update,
             open_terminal_window,
             popout,
             terminal_themes,

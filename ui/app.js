@@ -1441,6 +1441,20 @@ if (TAURI) {
   let lastReload = 0;
   TAURI.event.listen('open-file', (e) => openLoose(e.payload).catch(showError));
   TAURI.event.listen('fumble-error', (e) => toast(e.payload));
+  /* Updates: a quiet look at startup; a button in the status bar when there is one. */
+  if (!POP) {
+    const upd = $('#updBtn');
+    let updVer = '';
+    invoke('check_update').then((v) => {
+      if (!v) return;
+      updVer = v; upd.textContent = 'Update to ' + v; upd.title = 'Download version ' + v + ', install it and restart Font Fumbler'; upd.hidden = false;
+    }).catch(() => {}); // offline, or no release yet: say nothing
+    TAURI.event.listen('update-progress', (e) => { if (upd.disabled) upd.textContent = 'Downloading ' + e.payload + '%'; });
+    upd.onclick = () => {
+      upd.disabled = true; upd.textContent = 'Downloading…';
+      invoke('install_update').catch((err) => { upd.disabled = false; upd.textContent = 'Update to ' + updVer; showError(err); });
+    };
+  }
   TAURI.event.listen('scan-progress', (e) => {
     const p = e.payload; S.progress[p.folder_id] = p; S.scanning.add(p.folder_id);
     if (Date.now() - lastReload > 4000 && p.phase === 'reading' && p.done) { lastReload = Date.now(); reloadSoon(0); } else { renderSide(); renderStatus(); }

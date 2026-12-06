@@ -4,6 +4,10 @@
 # Runs when a version tag is pushed (v0.1.0, v0.2.0 ...), or by hand from the
 # Actions tab ("Run workflow"). The version in src-tauri/tauri.conf.json
 # names the release. The release stays a draft until it is published by hand.
+#
+# Each build also adds signed update files and a latest.json to the release.
+# Installed copies look at the newest published release, so publishing the
+# draft is what offers the update to users.
 name: release
 
 on:
@@ -65,6 +69,9 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update files, so installed copies accept them.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: 'Font Fumbler v__VERSION__'
