@@ -359,6 +359,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 // What the file manager is called here.
+const BIN_LABEL = /Win/i.test(navigator.platform) ? 'Recycle Bin' : 'Trash';
 const REVEAL_LABEL = /Mac/i.test(navigator.platform) ? 'Show in Finder' : /Win/i.test(navigator.platform) ? 'Show in Explorer' : 'Show in folder';
 
 /* ---------- sidebar ---------- */
@@ -379,7 +380,7 @@ function renderSide() {
   $('#collBar').hidden = S.collections.length < 2;
   $$('[data-collmode]').forEach((b) => b.setAttribute('aria-pressed', S.collMode === b.dataset.collmode));
   $$('[data-collsort]').forEach((b) => b.setAttribute('aria-pressed', S.collSort === b.dataset.collsort));
-  let h = `<button class="item${all ? ' on' : ''}" data-all><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg><span class="n">All fonts</span><span class="c">${S.families.length}</span></button>`;
+  let h = `<div class="item${all ? ' on' : ''}" data-all role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg><span class="n">All fonts</span><span class="c">${S.families.length}</span>${S.folders.length ? '<span class="acts"><button data-rescanall title="Check all folders for new, changed and removed fonts" aria-label="Rescan all folders">↻</button></span>' : ''}</div>`;
   for (const fo of S.folders) {
     const busy = S.scanning.has(fo.id), p = S.progress[fo.id];
     const st = busy ? (p ? (p.phase === 'listing' ? `Listing… ${p.done} files` : `Reading ${p.done} / ${p.total}`) : 'Scanning…') : (fo.note || 'Indexed');
@@ -542,7 +543,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 /* ---------- move ticked fonts into one folder per family ---------- */
 const M = { keys: [], ticked: true, dest: '', busy: false, result: null, error: '' };
 // Without keys: the ticked families. With keys: those families (the font page passes its own).
-function sortDialog(keys) { Object.assign(M, { keys: keys || [...S.checked], ticked: !keys, dest: S.sortDest, busy: false, result: null, error: '' }); renderModal(); }
+function sortDialog(keys) { Object.assign(M, { keys: keys || [...S.checked], ticked: !keys, dest: S.sortDest, busy: false, result: null, error: '', binned: 0 }); renderModal(); }
 function closeModal() {
   $('#modal').hidden = true; $('#modal').innerHTML = '';
   // Leaving the collection dialog: names, colours and fonts may have changed everywhere.
@@ -554,10 +555,16 @@ function renderModal() {
   const el = $('#modal'); el.hidden = false;
   if (M.result) {
     const r = M.result;
+    // Identical duplicates are counted in one line; a failed bin attempt moves a file to the other list.
+    const dups = r.skipped.filter((x) => x.kept && !x.tried), rest = r.skipped.filter((x) => !x.kept || x.tried);
     el.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">Sorting finished</h2>
       <p>Moved ${r.moved} file${r.moved === 1 ? '' : 's'} into family folders under <span class="mono">${esc(M.dest)}</span>.${r.in_place ? ` ${r.in_place} already in the right place.` : ''}</p>
-      ${r.skipped.length ? `<p><b>${r.skipped.length} left where ${r.skipped.length === 1 ? 'it was' : 'they were'}:</b></p><ul class="skips">${r.skipped.map((x) => `<li><span class="mono">${esc(x.path)}</span><br>${esc(x.reason)}</li>`).join('')}</ul>` : ''}
-      <div class="dbtns"><button class="btn pri" data-close>Close</button></div></div>`;
+      ${M.binned ? `<p>Moved ${M.binned} duplicate${M.binned === 1 ? '' : 's'} to the ${BIN_LABEL}.</p>` : ''}
+      ${dups.length ? `<p><b>${dups.length} identical duplicate${dups.length === 1 ? '' : 's'} left where ${dups.length === 1 ? 'it was' : 'they were'}.</b> ${dups.length === 1 ? 'The same file is' : 'The same files are'} already in the family folders.</p>
+        <details class="dups"><summary>Show ${dups.length === 1 ? 'it' : 'them'}</summary><ul class="skips">${dups.map((x) => `<li><span class="mono">${esc(x.path)}</span><br>same as <span class="mono">${esc(x.kept)}</span></li>`).join('')}</ul></details>` : ''}
+      ${rest.length ? `<p><b>${rest.length} left where ${rest.length === 1 ? 'it was' : 'they were'}:</b></p><ul class="skips">${rest.map((x) => `<li><span class="mono">${esc(x.path)}</span><br>${esc(x.reason)}</li>`).join('')}</ul>` : ''}
+      ${M.error ? `<p class="errbox">${esc(M.error)}</p>` : ''}
+      <div class="dbtns">${dups.length && TAURI ? `<button class="btn" data-bindups ${M.busy ? 'disabled' : ''} title="Each file is compared with the copy in the family folder once more before it goes. You can get them back from the ${BIN_LABEL}.">${M.busy ? 'Moving…' : `Move ${dups.length} duplicate${dups.length === 1 ? '' : 's'} to the ${BIN_LABEL}`}</button>` : ''}<button class="btn pri" data-close ${M.busy ? 'disabled' : ''}>Close</button></div></div>`;
     return;
   }
   const tail = fams[0] ? `\\${fams[0].name}\\${fams[0].faces[0].path.split(/[\\/]/).pop()}` : '';
@@ -616,6 +623,19 @@ $('#modal').addEventListener('click', async (e) => {
       await reload();
       closeModal(); toast(`Married ${n} families into ${S.byKey.get(key) ? S.byKey.get(key).name : W.name}`);
     } catch (err) { W.busy = false; W.error = typeof err === 'string' ? err : (err && err.message) || 'Could not marry these families'; renderMarry(); }
+    return;
+  }
+  if (e.target.closest('[data-bindups]')) {
+    const items = M.result.skipped.filter((x) => x.kept && !x.tried).map((x) => ({ path: x.path, kept: x.kept }));
+    M.busy = true; M.error = ''; renderModal();
+    try {
+      const out = await invoke('bin_duplicates', { items });
+      const gone = new Set(out.binned), why = new Map(out.failed.map((x) => [x.path, x.reason]));
+      M.binned = (M.binned || 0) + out.binned.length;
+      M.result.skipped = M.result.skipped.filter((x) => !gone.has(x.path)).map((x) => (why.has(x.path) ? { ...x, reason: why.get(x.path), tried: true } : x));
+      await reload();
+    } catch (err) { M.error = typeof err === 'string' ? err : (err && err.message) || 'Could not move the duplicates'; }
+    M.busy = false; renderModal();
     return;
   }
   if (e.target.closest('[data-run]')) {
@@ -1276,6 +1296,7 @@ $('#side').addEventListener('click', async (e) => {
     const t = e.target;
     let b;
     if ((b = t.closest('[data-toggle-sec]'))) { const k = b.dataset.toggleSec; S.collapsed[k] = !S.collapsed[k]; save(); return renderSide(); }
+    if (t.closest('[data-rescanall]')) { S.folders.forEach((f) => S.scanning.add(f.id)); renderSide(); renderStatus(); await invoke('rescan', { folderId: null }); if (!TAURI) await reload(); return; }
     if ((b = t.closest('[data-rescan]'))) { const id = +b.dataset.rescan; S.scanning.add(id); renderSide(); renderStatus(); await invoke('rescan', { folderId: id }); if (!TAURI) await reload(); return; }
     if ((b = t.closest('[data-rmfolder]')) || (b = t.closest('[data-rmcoll]'))) {
       if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'remove?'; setTimeout(() => { if (b.isConnected) { b.classList.remove('sure'); b.textContent = '✕'; } }, 2500); return; }
@@ -1320,7 +1341,6 @@ $('#side').addEventListener('focusout', async (e) => {
 $('#addColl').onclick = () => { S.collapsed.collections = false; S.addingColl = true; renderSide(); };
 $('#addFolder').onclick = () => addFolder().catch(showError);
 $('#sideToggle').onclick = $('#sideHide').onclick = () => { S.sideHidden = !S.sideHidden; save(); renderSide(); renderAlpha(); if (!S.open) relayout(true); };
-$('#rescanAll').onclick = async () => { try { S.folders.forEach((f) => S.scanning.add(f.id)); renderSide(); renderStatus(); await invoke('rescan', { folderId: null }); if (!TAURI) await reload(); } catch (err) { showError(err); } };
 $('#themeLight').onclick = () => { S.theme = 'light'; save(); renderBar(); };
 $('#themeDark').onclick = () => { S.theme = 'dark'; save(); renderBar(); };
 
@@ -1436,7 +1456,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mod
 if (TAURI) {
   const win = TAURI.window.getCurrentWindow();
   $('#winMin').onclick = () => win.minimize();
-  TAURI.app.getVersion().then((v) => { $('#appVer').textContent = 'v' + v; }).catch(() => {});
+  let appVer = '', verNote = '';
+  const showVer = () => { $('#appVer').textContent = appVer ? 'v' + appVer + (verNote ? ' · ' + verNote : '') : ''; };
+  TAURI.app.getVersion().then((v) => { appVer = v; showVer(); }).catch(() => {});
   $('#winMax').onclick = () => win.toggleMaximize();
   $('#winClose').onclick = () => win.close();
   let lastReload = 0;
@@ -1447,7 +1469,8 @@ if (TAURI) {
     const upd = $('#updBtn');
     let updVer = '';
     invoke('check_update').then((v) => {
-      if (!v) return;
+      if (!v) { verNote = "you're up to date"; return showVer(); }
+      verNote = 'update available'; showVer();
       updVer = v; upd.textContent = 'Update to ' + v; upd.title = 'Download version ' + v + ', install it and restart Font Fumbler'; upd.hidden = false;
     }).catch(() => {}); // offline, or no release yet: say nothing
     TAURI.event.listen('update-progress', (e) => { if (upd.disabled) upd.textContent = 'Downloading ' + e.payload + '%'; });

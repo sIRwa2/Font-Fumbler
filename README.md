@@ -3,6 +3,34 @@
 A font viewer for Windows: point it at a (network) folder full of fonts, tag
 families into collections, compare them, and inspect every detail of a font.
 
+## Download
+
+Get the newest version from the
+[releases page](https://github.com/sIRwa2/Font-Fumbler/releases/latest).
+Under **Assets**, pick one file:
+
+| You have | Download |
+|---|---|
+| **Windows** | `Font Fumbler_x.y.z_x64-setup.exe` |
+| **macOS** (Apple Silicon or Intel) | `Font Fumbler_x.y.z_universal.dmg` |
+| **Linux**, any distribution | `Font Fumbler_x.y.z_amd64.AppImage` |
+| **Linux**, Debian / Ubuntu / Mint | `Font Fumbler_x.y.z_amd64.deb` |
+| **Linux**, Fedora / openSUSE | `Font Fumbler-x.y.z-1.x86_64.rpm` |
+
+After that the app keeps itself up to date: when a newer version is out, an
+**Update to x.y.z** button appears at the bottom right. On Linux only the
+AppImage can do this; with the `.deb` or `.rpm`, download the new file here.
+
+The other files in the list are not for downloading by hand:
+
+- **`.sig`**: a signature for the file of the same name. The app checks it
+  before installing an update, so only genuine builds are accepted.
+- **`.app.tar.gz`**: the macOS update package the app downloads itself.
+- **`latest.json`**: tells installed copies which version is the newest and
+  where its files are.
+- **Source code (zip / tar.gz)**: added by GitHub automatically; only useful
+  for building the app yourself.
+
 ## The three commands
 
 Run these in a terminal opened in the project folder (the one this file is

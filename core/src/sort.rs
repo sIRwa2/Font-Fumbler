@@ -22,6 +22,8 @@ pub struct Move {
 pub struct Skipped {
     pub path: String,
     pub reason: String,
+    /// Set when the file is an identical duplicate: the copy that is kept.
+    pub kept: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -52,7 +54,8 @@ fn norm(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
-fn same_content(a: &Path, b: &Path) -> bool {
+/// True when both files exist and hold exactly the same bytes.
+pub fn same_content(a: &Path, b: &Path) -> bool {
     match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(x), Ok(y)) if x.len() == y.len() => matches!((std::fs::read(a), std::fs::read(b)), (Ok(p), Ok(q)) if p == q),
         _ => false,
@@ -102,17 +105,19 @@ impl Library {
                 let Some(file_name) = from.file_name() else { continue };
                 let to = dir.join(file_name);
                 if families_in_file > 1 {
-                    result.skipped.push(Skipped { path, reason: "This file holds more than one family, so it cannot go in a single family folder.".into() });
+                    result.skipped.push(Skipped { path, reason: "This file holds more than one family, so it cannot go in a single family folder.".into(), kept: None });
                 } else if norm(&from) == norm(&to) {
                     result.in_place += 1;
                 } else if let Some(other) = if to.exists() { Some(to.clone()) } else { taken.get(&norm(&to)).cloned() } {
                     let folder = dir.file_name().unwrap_or_default().to_string_lossy();
-                    let reason = if same_content(&from, &other) {
+                    let same = same_content(&from, &other);
+                    let reason = if same {
                         format!("An identical copy is already in the {folder} folder, so this one is a duplicate.")
                     } else {
                         format!("A different file named {} is already in the {folder} folder.", file_name.to_string_lossy())
                     };
-                    result.skipped.push(Skipped { path, reason });
+                    // The other copy ends up at `to`, whether it was there or is about to move there.
+                    result.skipped.push(Skipped { path, reason, kept: same.then(|| to.to_string_lossy().into_owned()) });
                 } else {
                     taken.insert(norm(&to), from.clone());
                     moves.push(Move { file_id, from, to });
@@ -165,6 +170,16 @@ impl Library {
         Ok(())
     }
 
+    /// Drops files from the index, after they were removed from disk.
+    pub fn forget_files(&mut self, paths: &[String]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for p in paths {
+            tx.execute("DELETE FROM files WHERE path=?1", [p])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Plans and carries out a sort in one go. The app shell does the three
     /// steps itself so the index is not locked while files move.
     pub fn sort_families(&mut self, keys: &[String], dest: &Path) -> Result<SortResult> {
@@ -185,7 +200,7 @@ pub fn run_moves(moves: Vec<Move>, result: &mut SortResult) -> Vec<Move> {
                 result.moved += 1;
                 done.push(m);
             }
-            Err(e) => result.skipped.push(Skipped { path: m.from.to_string_lossy().into_owned(), reason: format!("Could not be moved: {e}") }),
+            Err(e) => result.skipped.push(Skipped { path: m.from.to_string_lossy().into_owned(), reason: format!("Could not be moved: {e}"), kept: None }),
         }
     }
     done

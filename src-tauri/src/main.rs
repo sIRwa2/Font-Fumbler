@@ -455,6 +455,51 @@ async fn sort_families(state: State<'_, AppState>, keys: Vec<String>, dest: Stri
     Ok(result)
 }
 
+#[derive(serde::Deserialize)]
+struct Duplicate {
+    path: String,
+    kept: String,
+}
+
+#[derive(Serialize)]
+struct Binned {
+    binned: Vec<String>,
+    failed: Vec<sort::Skipped>,
+}
+
+/// Moves duplicate font files to the Recycle Bin / Trash. Each one is
+/// compared with the copy that stays once more, and only goes if the two
+/// are still byte for byte the same.
+#[tauri::command]
+async fn bin_duplicates(state: State<'_, AppState>, items: Vec<Duplicate>) -> R<Binned> {
+    if !state.scanning.lock().unwrap().is_empty() {
+        return Err("A scan is running. Try again when it has finished.".into());
+    }
+    *state.last_file.lock().unwrap() = None;
+    let mut out = Binned { binned: Vec::new(), failed: Vec::new() };
+    for d in items {
+        let (path, kept) = (Path::new(&d.path), Path::new(&d.kept));
+        let same_file = match (path.canonicalize(), kept.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => true, // cannot tell them apart for certain: leave it
+        };
+        let problem = if !state.lib.lock().unwrap().has_file(&d.path).map_err(e)? {
+            Some("This file is not in the font index.".to_string())
+        } else if same_file || !sort::same_content(path, kept) {
+            Some("The other copy is missing or no longer identical, so this file was left alone.".to_string())
+        } else {
+            trash::delete(path).err().map(|err| format!("Could not be moved to the bin: {err}"))
+        };
+        match problem {
+            None => out.binned.push(d.path),
+            Some(reason) => out.failed.push(sort::Skipped { path: d.path, reason, kept: Some(d.kept) }),
+        }
+    }
+    state.lib.lock().unwrap().forget_files(&out.binned).map_err(e)?;
+    save_fumble(&state);
+    Ok(out)
+}
+
 /// Reads an indexed font file, reusing the last one read.
 fn load_file(state: &AppState, path: &str) -> R<Arc<formats::Opened>> {
     if let Some((p, data)) = state.last_file.lock().unwrap().as_ref() {
@@ -651,6 +696,7 @@ fn main() {
             terminal_themes,
             open_themes_folder,
             sort_families,
+            bin_duplicates,
             font_bytes,
             face_details,
             glyph_info,

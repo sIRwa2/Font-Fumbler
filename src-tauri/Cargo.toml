@@ -1,6 +1,6 @@
 [package]
 name = "font-fumbler"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 description = "A font viewer: browse big font folders, tag families into collections, inspect every detail"
 
@@ -15,3 +15,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ff-core = { path = "../core" }
 tauri-plugin-updater = "2"
+trash = "5"

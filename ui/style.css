@@ -260,6 +260,9 @@ dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap;max-height:110px;overflo
 .dbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .dbtns .btn.pri{margin-top:0}
 .btn:disabled{opacity:.5;cursor:default}
+.dups{margin:0 0 12px}
+.dups summary{cursor:pointer;color:var(--dim);font-size:12px;margin-bottom:8px}
+.dups summary:hover{color:var(--text)}
 .skips{margin:0 0 12px;padding-left:18px;max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:8px;font-size:12px}
 
 /* ---------- collapsible sidebar sections ---------- */
@@ -353,7 +356,7 @@ button.link{background:none;border:0;padding:0;color:inherit;font:inherit;font-w
 button.link:hover{color:var(--acc,inherit);text-decoration-style:solid}
 /* font page: sidebar shows only font names */
 #sidefoot{flex:none;position:sticky;bottom:-12px;z-index:2;margin:auto -10px -12px;padding:8px 12px 12px;background:var(--side);border-top:1px solid var(--line)}
-#appVer{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+#appVer{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
 #side.listing>section,#side.listing>#sidefoot{display:none}
 #names{display:block;padding:0 0 6px;animation:namesIn .22s ease-out}
 #namesList{display:flex;flex-direction:column;gap:1px}

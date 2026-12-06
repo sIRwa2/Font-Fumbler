@@ -68,6 +68,13 @@ pub fn scan_folder(db_path: &Path, folder_id: i64, root: &Path, progress: &(dyn 
                 }
             }
             Err(e) => {
+                // A shortcut that points at nothing, or back at a folder it
+                // sits in, hides no fonts: the listing is still complete.
+                let dangling = e.io_error().map_or(false, |io| io.kind() == std::io::ErrorKind::NotFound)
+                    && e.path().and_then(|p| p.symlink_metadata().ok()).map_or(false, |m| m.file_type().is_symlink());
+                if dangling || e.loop_ancestor().is_some() {
+                    continue;
+                }
                 if sum.incomplete.is_none() {
                     sum.incomplete = Some(e.to_string());
                 }
