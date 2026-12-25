@@ -23,6 +23,11 @@ pub struct FaceMeta {
     pub category: String,
     /// Which health checks this face trips: the `bit`s of its `Check`s.
     pub health: u32,
+    /// The scripts it covers, as their codes with spaces between, the one
+    /// it is mainly made for first. See `scripts`.
+    pub scripts: String,
+    /// The Unicode blocks it covers, as `blocks::to_text` writes them.
+    pub blocks: String,
     /// Who made it, for telling apart unrelated fonts that share a family
     /// name: a display name, a tab, then the telling words of its copyright,
     /// maker and designer texts. See `group`.
@@ -87,6 +92,8 @@ pub struct FaceDetails {
     pub codepoints: u32,
     /// Things about this file that look wrong or worth knowing.
     pub checks: Vec<Check>,
+    /// The scripts it covers, the one it is mainly made for first.
+    pub scripts: Vec<crate::scripts::Cover>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,7 +105,7 @@ pub struct Check {
     pub bit: u32,
 }
 
-/// Bits stored per face in the index. The first two mean "broken" (red),
+/// Bits stored per face in the index. Those in `BAD` mean "broken" (red),
 /// the rest "worth a check" (orange).
 pub mod health {
     pub const DANGLING: u32 = 1;
@@ -114,7 +121,9 @@ pub mod health {
     pub const MONO_CLAIM_WRONG: u32 = 512;
     /// Is monospaced, but does not say so.
     pub const MONO_UNDECLARED: u32 = 1024;
-    pub const BAD: u32 = DANGLING | NO_CHARS;
+    /// Has glyphs built from parts that are missing or broken.
+    pub const COMPOSITE: u32 = 2048;
+    pub const BAD: u32 = DANGLING | NO_CHARS | COMPOSITE;
 }
 
 /// Characters the font really has a glyph for, sorted.
@@ -187,7 +196,93 @@ fn dangling_cmap_entries(face: &Face) -> u32 {
     bad
 }
 
-fn health_checks(face: &Face, cps: &[u32], widths: Widths) -> Vec<Check> {
+/// Glyphs put together from other glyphs (an "é" from an "e" and an accent)
+/// that cannot be drawn as meant: a part that is not in the font, a part
+/// list that is cut short, or a glyph that ends up containing itself.
+/// A mistake of the tool that made or converted the font, not a design.
+fn broken_composites(face: &Face) -> Vec<u16> {
+    let raw = face.raw_face();
+    let table = |t: &[u8; 4]| raw.table(Tag::from_bytes(t));
+    let (Some(glyf), Some(loca), Some(head)) = (table(b"glyf"), table(b"loca"), table(b"head")) else { return Vec::new() };
+    broken_composites_in(glyf, loca, head.get(51).map_or(false, |b| *b != 0), face.number_of_glyphs())
+}
+
+fn broken_composites_in(glyf: &[u8], loca: &[u8], long: bool, n: u16) -> Vec<u16> {
+    const FINE: u8 = 1;
+    const BROKEN: u8 = 2;
+    const NO_DATA: u8 = 3; // its outline lies outside the glyph table
+    const BUSY: u8 = 4;
+    let offset = |i: usize| -> Option<usize> {
+        if long {
+            loca.get(i * 4..i * 4 + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        } else {
+            loca.get(i * 2..i * 2 + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize * 2)
+        }
+    };
+    let u16_at = |o: usize| u16::from_be_bytes([glyf[o], glyf[o + 1]]);
+    let mut state = vec![0u8; n as usize];
+    let mut parts: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
+    for g in 0..n {
+        // A glyph the location table says nothing about is left alone.
+        let (Some(start), Some(end)) = (offset(g as usize), offset(g as usize + 1)) else { state[g as usize] = FINE; continue };
+        if end < start || end > glyf.len() {
+            state[g as usize] = NO_DATA;
+            continue;
+        }
+        if end - start < 10 || (u16_at(start) as i16) >= 0 {
+            state[g as usize] = FINE; // empty, or an outline of its own
+            continue;
+        }
+        let (mut pos, mut list, mut whole) = (start + 10, Vec::new(), false);
+        while pos + 4 <= end {
+            let flags = u16_at(pos);
+            list.push(u16_at(pos + 2));
+            pos += 4 + if flags & 0x0001 != 0 { 4 } else { 2 } + if flags & 0x0008 != 0 { 2 } else if flags & 0x0040 != 0 { 4 } else if flags & 0x0080 != 0 { 8 } else { 0 };
+            if flags & 0x0020 == 0 {
+                whole = pos <= end;
+                break;
+            }
+        }
+        if whole {
+            parts.insert(g, list);
+        } else {
+            state[g as usize] = BROKEN;
+        }
+    }
+    // Drawing engines give up on parts nested deeper than this.
+    const DEPTH: u8 = 32;
+    fn fine(g: u16, depth: u8, state: &mut [u8], parts: &std::collections::HashMap<u16, Vec<u16>>) -> bool {
+        match state.get(g as usize) {
+            None => return false, // no such glyph
+            Some(&FINE) => return true,
+            Some(&0) => {}
+            Some(_) => return false, // broken, no data, or a loop back to a glyph being worked out
+        }
+        state[g as usize] = BUSY;
+        let ok = depth < DEPTH && parts.get(&g).map_or(true, |list| list.iter().all(|&c| fine(c, depth + 1, state, parts)));
+        state[g as usize] = if ok { FINE } else { BROKEN };
+        ok
+    }
+    for g in 0..n {
+        fine(g, 0, &mut state, &parts);
+    }
+    (0..n).filter(|&g| state[g as usize] == BROKEN).collect()
+}
+
+/// The scripts a font covers; see `scripts::detect`.
+fn scripts_of(face: &Face, map: &[(u32, u16)]) -> Vec<crate::scripts::Cover> {
+    // A symbol font answers to the letters you type without having them
+    // (see `char_map`): no script at all.
+    let glyph = |cp: u32| map.binary_search_by_key(&cp, |e| e.0).ok().map(|i| map[i].1);
+    if glyph(0xF041).is_some() && glyph(0xF041) == glyph(0x41) {
+        return Vec::new();
+    }
+    // Which code pages the font says it is made for (OS/2 version 1 and up).
+    let codepages = os2(face).and_then(|d| d.get(78..82)).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    crate::scripts::detect(map, codepages)
+}
+
+fn health_checks(face: &Face, map: &[(u32, u16)], cps: &[u32], widths: Widths, scripts: &[crate::scripts::Cover]) -> Vec<Check> {
     let mut out = Vec::new();
     let mut add = |bit: u32, text: String| out.push(Check { level: if bit & health::BAD != 0 { "bad" } else { "warn" }, text, bit });
 
@@ -195,16 +290,32 @@ fn health_checks(face: &Face, cps: &[u32], widths: Widths) -> Vec<Check> {
     if dangling > 0 {
         add(health::DANGLING, format!("{dangling} character(s) point at a glyph that does not exist. Browsers and this app's preview reject the file as it is, so the preview uses a repaired copy."));
     }
+    let broken = broken_composites(face);
+    if !broken.is_empty() {
+        let mut eg: Vec<String> = map
+            .iter()
+            .filter(|e| broken.binary_search(&e.1).is_ok())
+            .filter_map(|e| char::from_u32(e.0).filter(|c| !c.is_control() && !c.is_whitespace() && !(0xE000..=0xF8FF).contains(&e.0)))
+            .take(6)
+            .map(String::from)
+            .collect();
+        eg.dedup();
+        let eg = if eg.is_empty() { String::new() } else { format!(" For example: {}", eg.join(" ")) };
+        add(health::COMPOSITE, format!("{} glyph(s) are built from parts that are missing or broken (composite glyphs), so they draw wrong or not at all.{eg}", broken.len()));
+    }
     if cps.is_empty() {
         add(health::NO_CHARS, "The font maps no characters at all.".into());
     } else {
         let has = |a: u32, b: u32| (a..=b).filter(|c| cps.binary_search(c).is_ok()).count() as u32;
         let (up, lo, dg) = (has(0x41, 0x5A), has(0x61, 0x7A), has(0x30, 0x39));
         let mut missing = Vec::new();
+        // A font made for another script, with no Latin letters at all, is
+        // not missing an alphabet.
+        let other_script = up + lo == 0 && scripts.iter().any(|s| s.code != "Latn");
         if up < 26 { missing.push(if up == 0 { "no capital letters".to_string() } else { format!("{} of 26 capitals missing", 26 - up) }); }
         if lo < 26 { missing.push(if lo == 0 { "no lowercase letters".to_string() } else { format!("{} of 26 lowercase letters missing", 26 - lo) }); }
         if dg < 10 { missing.push(if dg == 0 { "no digits".to_string() } else { format!("{} of 10 digits missing", 10 - dg) }); }
-        if !missing.is_empty() {
+        if !missing.is_empty() && !other_script {
             add(health::ALPHABET, format!("Incomplete basic alphabet: {}.", missing.join(", ")));
         }
     }
@@ -407,6 +518,7 @@ fn face_meta(face: &Face, index: u32, fallback: &str) -> FaceMeta {
     let cps: Vec<u32> = map.iter().map(|e| e.0).collect();
     let widths = measure_widths(face, &map);
     let mono = widths.verdict > 0;
+    let scripts = scripts_of(face, &map);
     FaceMeta {
         index,
         full_name: name(face, name_id::FULL_NAME).unwrap_or_else(|| format!("{family} {subfamily}")),
@@ -421,7 +533,9 @@ fn face_meta(face: &Face, index: u32, fallback: &str) -> FaceMeta {
         ital_axis,
         slnt_min,
         category: categorize(face, &family, mono).to_string(),
-        health: health_checks(face, &cps, widths).iter().fold(0, |m, c| m | c.bit),
+        health: health_checks(face, &map, &cps, widths, &scripts).iter().fold(0, |m, c| m | c.bit),
+        scripts: scripts.iter().map(|s| s.code.as_str()).collect::<Vec<_>>().join(" "),
+        blocks: crate::blocks::to_text(&crate::blocks::detect(&map)),
         origin: origin_of(face),
         family,
         subfamily,
@@ -504,6 +618,7 @@ pub fn read_details(data: &[u8], index: u32, source: &str) -> anyhow::Result<Fac
         1 => format!("For basic Latin only: {} of {} glyphs share one width ({claim})", widths.same, widths.total),
         _ => format!("No, measured ({claim})"),
     };
+    let scripts = scripts_of(&face, &map);
     let mut ranges: Vec<(u32, u32)> = Vec::new();
     for &cp in &cps {
         match ranges.last_mut() {
@@ -548,7 +663,8 @@ pub fn read_details(data: &[u8], index: u32, source: &str) -> anyhow::Result<Fac
             .collect(),
         features,
         codepoints: cps.len() as u32,
-        checks: health_checks(&face, &cps, widths),
+        checks: health_checks(&face, &map, &cps, widths, &scripts),
+        scripts,
         ranges,
     })
 }
@@ -766,4 +882,42 @@ pub(crate) fn build_cmap(map: &[(u32, u16)]) -> Vec<u8> {
     cmap.extend_from_slice(&f4);
     cmap.extend_from_slice(&f12);
     cmap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_broken_composite_glyphs() {
+        // A composite glyph: a header saying "no outline of my own", then its parts.
+        let comp = |parts: &[u16], cut_short: bool| {
+            let mut g = vec![0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0];
+            for (i, p) in parts.iter().enumerate() {
+                let more = if i + 1 < parts.len() || cut_short { 0x20 } else { 0 };
+                g.extend_from_slice(&[0, 0x02 | more]);
+                g.extend_from_slice(&p.to_be_bytes());
+                g.extend_from_slice(&[0, 0]);
+            }
+            g
+        };
+        let glyphs = [
+            vec![0u8; 12],        // 0: plain outline
+            comp(&[0], false),    // 1: fine
+            comp(&[0, 9], false), // 2: part 9 does not exist
+            comp(&[3], false),    // 3: contains itself
+            comp(&[0], true),     // 4: promises more parts than it has
+            comp(&[1, 2], false), // 5: uses a broken glyph
+            comp(&[1, 0], false), // 6: fine, nested
+            Vec::new(),           // 7: empty
+            comp(&[7], false),    // 8: fine, an empty part is allowed
+        ];
+        let (mut glyf, mut loca) = (Vec::new(), Vec::new());
+        for g in &glyphs {
+            loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
+            glyf.extend_from_slice(g);
+        }
+        loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
+        assert_eq!(broken_composites_in(&glyf, &loca, true, glyphs.len() as u16), vec![2, 3, 4, 5]);
+    }
 }

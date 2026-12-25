@@ -13,6 +13,7 @@ fn main() {
                     println!("  [{}] {}", c.level, c.text);
                 }
                 println!("  monospaced: {}", d.mono_text);
+                println!("  scripts: {}", d.scripts.iter().map(|s| if s.total > 0 { format!("{} {}/{}", s.name, s.count, s.total) } else { s.name.clone() }).collect::<Vec<_>>().join(", "));
             }
             Err(e) => println!("{p}: unreadable ({e})"),
         }

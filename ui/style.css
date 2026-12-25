@@ -33,6 +33,10 @@ svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
 .item .c{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
 .item .dot{width:7px;height:7px;border-radius:50%;border:1.5px solid var(--faint);flex:none}
 .item.on .dot{border-color:var(--accent);background:var(--accent)}
+.item.mine .dot{border-color:var(--accent)}
+.item.more{color:var(--dim);font-size:12px}
+#blockPick{height:32px;width:160px;border-radius:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .coll .n{font-weight:600;letter-spacing:.02em}
 .coll.none .n{font-weight:400;font-style:italic;opacity:.75}
 /* A collection's own colour (--cc), when it has one. */
@@ -137,7 +141,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0;
 .btn:hover{background:var(--hover)}
 .btn.pri{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600;margin-top:8px}
 
-#updBtn{font:inherit;font-weight:600;color:var(--accent);padding:0 6px;margin:-2px 0;border-radius:5px}
+#updBtn{font:inherit;font-size:11px;font-weight:600;color:var(--accent);padding:3px 6px;border-radius:5px;white-space:nowrap}
 #updBtn:hover:not(:disabled){background:var(--hover)}
 #updBtn:disabled{color:var(--dim);cursor:default}
 #status{display:flex;gap:16px;padding:6px 20px;border-top:1px solid var(--line);font-size:11px;color:var(--dim);white-space:nowrap}
@@ -258,6 +262,19 @@ dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap;max-height:110px;overflo
 .destrow input{height:32px;padding:0 10px;background:var(--field);border:1px solid var(--fieldb);border-radius:6px;min-width:0}
 .warnbox{padding:10px 12px;border-radius:8px;background:var(--cmpbg);border:1px solid var(--cmpline);color:var(--cmpfg)}
 .errbox{padding:10px 12px;border-radius:8px;border:1px solid #e0524a;color:var(--text)}
+.setting{display:flex;gap:10px;align-items:flex-start;margin:0 0 16px;cursor:pointer}
+.setting input{margin-top:2px}
+div.setting{cursor:default}
+.fplace{flex:1;min-width:0}
+.fplace>small{margin-bottom:8px}
+.fplace label{display:flex;gap:10px;align-items:flex-start;padding:4px 0;cursor:pointer}
+.fplace label small{overflow-wrap:anywhere}
+.fplace label.sizer{align-items:center;cursor:default}
+.fplace label.sizer input{margin:0}
+.fplace label.sizer output{width:38px}
+input[type=radio]{accent-color:var(--accent);width:15px;height:15px;margin:2px 0 0;cursor:pointer;flex:none}
+.setting b{display:block;font-weight:600}
+.setting small{display:block;margin-top:3px;font-size:12px;line-height:1.45;color:var(--dim)}
 .dbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .dbtns .btn.pri{margin-top:0}
 .btn:disabled{opacity:.5;cursor:default}
@@ -351,7 +368,7 @@ select.tpop{max-width:170px;padding:0 4px}
 #sideToggle{margin-left:-10px}
 #sideHide{width:22px;height:22px}
 /* A strip at the top of the sidebar to move the window by. */
-#side{padding-top:0}
+#side{padding-top:0;zoom:var(--sidezoom,1)}
 #sidegrip{flex:none;height:26px;margin:0 -10px -18px;padding:0 8px;display:flex;align-items:center;justify-content:flex-end;position:sticky;top:0;z-index:2;background:var(--side)}
 button.link{background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
 button.link:hover{color:var(--acc,inherit);text-decoration-style:solid}
@@ -360,6 +377,7 @@ button.link:hover{color:var(--acc,inherit);text-decoration-style:solid}
 #appVer{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums;padding:3px 6px;margin-left:-4px;border-radius:5px}
 #appVer:hover{background:var(--hover);color:var(--text)}
 #sidefoot .spacer{flex:1}
+#settingsBtn{margin-right:4px}
 .clog{margin:0 0 14px}
 .clog h3{margin:0 0 4px;font-size:13px;font-weight:600}
 .clog h3 small{font-weight:400;color:var(--dim);margin-left:6px}

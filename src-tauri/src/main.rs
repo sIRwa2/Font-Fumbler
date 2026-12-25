@@ -4,9 +4,12 @@ use ff_core::{formats, fumble, meta, scan, sort, themes, Collection, Family, Fol
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
 struct AppState {
@@ -25,11 +28,281 @@ struct AppState {
     installed_lock: Mutex<()>,
     /// Hands .fumble file contents to the thread that writes them.
     fumble_tx: Mutex<std::sync::mpsc::Sender<Vec<(PathBuf, String)>>>,
+    /// Minimizing puts the main window in the system tray (a setting).
+    tray: AtomicBool,
+    /// The app's own data folder.
+    data_dir: PathBuf,
+    /// Where the .fumble files are kept (a setting).
+    fumble_place: Mutex<FumblePlace>,
+    /// Held while a .fumble file is written or the files are moved, so a
+    /// write that was already queued cannot bring a removed file back.
+    fumble_io: Mutex<()>,
+}
+
+/// Where the .fumble files are kept.
+#[derive(Clone, PartialEq)]
+enum FumblePlace {
+    /// One in the root of each library folder, next to the fonts.
+    Folders,
+    /// All together in the app's own data folder.
+    App,
+    /// All together in a folder the user chose.
+    Dir(PathBuf),
+    /// Not kept at all.
+    Off,
+}
+
+/// The setting, in the app's data folder. A file rather than a browser
+/// setting, because the scan at startup reads and writes the .fumble files
+/// before the window has loaded.
+const FUMBLE_SETTING: &str = "fumble-place.json";
+
+impl FumblePlace {
+    fn load(data_dir: &Path) -> Self {
+        let v: serde_json::Value = std::fs::read_to_string(data_dir.join(FUMBLE_SETTING))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        match (v["kind"].as_str(), v["dir"].as_str()) {
+            (Some("app"), _) => Self::App,
+            (Some("dir"), Some(d)) if !d.is_empty() => Self::Dir(PathBuf::from(d)),
+            (Some("off"), _) => Self::Off,
+            _ => Self::Folders,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Folders => "folders",
+            Self::App => "app",
+            Self::Dir(_) => "dir",
+            Self::Off => "off",
+        }
+    }
+
+    /// The one folder all the files are kept in, when that is the setting.
+    fn central(&self, data_dir: &Path) -> Option<PathBuf> {
+        match self {
+            Self::App => Some(data_dir.join("fumble")),
+            Self::Dir(d) => Some(d.clone()),
+            _ => None,
+        }
+    }
+
+    /// Where the file of a library folder is kept, given the place it has
+    /// inside that folder (`fumble::path_in`). None: nowhere.
+    fn file_for(&self, data_dir: &Path, in_folder: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Folders => Some(in_folder.to_path_buf()),
+            Self::Off => None,
+            _ => self.central(data_dir).map(|dir| dir.join(central_name(in_folder.parent().unwrap_or(Path::new(""))))),
+        }
+    }
+}
+
+/// The name a library folder's file gets when all files share one folder:
+/// the folder's own name for the reader, a hash of its whole path to keep
+/// two folders with the same name apart.
+fn central_name(folder: &Path) -> String {
+    let hash = folder.to_string_lossy().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let name: String = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' })
+        .collect();
+    format!("{}-{:08x}{}", if name.is_empty() { "folder" } else { name.as_str() }, hash as u32, fumble::FILE_NAME)
+}
+
+/// Reads a library folder's .fumble file from where the setting keeps it.
+/// Ok(None): no file yet. Err: not readable now, so load and write nothing.
+fn read_fumble(state: &AppState, root: &str) -> Result<Option<String>, ()> {
+    let place = state.fumble_place.lock().unwrap().clone();
+    if place.central(&state.data_dir).is_none() {
+        return fumble::read_file(root).map_err(|_| ());
+    }
+    if !Path::new(root).is_dir() {
+        return Err(());
+    }
+    let Some(file) = place.file_for(&state.data_dir, &fumble::path_in(root)) else { return Ok(None) };
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+#[derive(Serialize)]
+struct FumbleSetting {
+    kind: &'static str,
+    /// The chosen folder, when there is one.
+    dir: String,
+    /// Where "the app's own folder" is.
+    app_dir: String,
+    removed: usize,
+    /// Library folders whose old file could not be removed.
+    failed: Vec<String>,
+}
+
+fn fumble_setting(state: &AppState, removed: usize, failed: Vec<String>) -> FumbleSetting {
+    let place = state.fumble_place.lock().unwrap();
+    FumbleSetting {
+        kind: place.kind(),
+        dir: if let FumblePlace::Dir(d) = &*place { d.to_string_lossy().into_owned() } else { String::new() },
+        app_dir: FumblePlace::App.central(&state.data_dir).unwrap_or_default().to_string_lossy().into_owned(),
+        removed,
+        failed,
+    }
+}
+
+#[tauri::command]
+fn fumble_place(state: State<AppState>) -> FumbleSetting {
+    fumble_setting(&state, 0, vec![])
+}
+
+/// Changes where the .fumble files are kept: writes them in the new place
+/// and removes them from the old one. Taking them out of the font folders
+/// asks first.
+#[tauri::command]
+async fn set_fumble_place(app: AppHandle, state: State<'_, AppState>, kind: String, dir: Option<String>) -> R<FumbleSetting> {
+    let new = match (kind.as_str(), dir) {
+        ("folders", _) => FumblePlace::Folders,
+        ("app", _) => FumblePlace::App,
+        ("off", _) => FumblePlace::Off,
+        ("dir", Some(d)) if !d.trim().is_empty() => FumblePlace::Dir(PathBuf::from(d)),
+        _ => return Err("Choose a folder first.".into()),
+    };
+    let old = state.fumble_place.lock().unwrap().clone();
+    if new == old {
+        return Ok(fumble_setting(&state, 0, vec![]));
+    }
+    let folders = state.lib.lock().unwrap().folders().map_err(e)?;
+    let central = new.central(&state.data_dir);
+    if old == FumblePlace::Folders {
+        let from = match folders.len() {
+            1 => "your library folder".to_string(),
+            n => format!("all {n} library folders"),
+        };
+        let first = match &central {
+            Some(dir) => format!("Move the .fumble files out of {from}?\n\nThey will be kept in {} instead.", dir.display()),
+            None => format!("Remove the .fumble file from {from}?\n\nNo .fumble files are kept until you change this setting again."),
+        };
+        let text = format!(
+            "{first}\n\n\
+             These files keep your collections, OK marks, license notes and hand-set categories next to the fonts, \
+             so they travel with the folder and reach everyone else who opens it.\n\n\
+             Nothing is lost on this PC. But other people and other PCs that use these folders will no longer get them, \
+             and the files in the font folders are deleted for good, not moved to the {}.",
+            if cfg!(windows) { "Recycle Bin" } else { "Trash" }
+        );
+        let mut dialog = app
+            .dialog()
+            .message(text)
+            .title(if central.is_some() { "Move .fumble files" } else { "Remove .fumble files" })
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(if central.is_some() { "Move" } else { "Remove" }.to_string(), "Cancel".to_string()));
+        if let Some(win) = app.get_webview_window("main") {
+            dialog = dialog.parent(&win);
+        }
+        if !dialog.blocking_show() {
+            return Ok(fumble_setting(&state, 0, vec![]));
+        }
+    }
+    if let Some(dir) = &central {
+        std::fs::create_dir_all(dir).map_err(|err| format!("Could not use {}: {err}", dir.display()))?;
+    }
+    let saved = serde_json::json!({ "kind": new.kind(), "dir": if let FumblePlace::Dir(d) = &new { d.to_string_lossy().into_owned() } else { String::new() } });
+    std::fs::write(state.data_dir.join(FUMBLE_SETTING), saved.to_string()).map_err(e)?;
+    let (mut removed, mut failed) = (0, vec![]);
+    {
+        let _io = state.fumble_io.lock().unwrap();
+        *state.fumble_place.lock().unwrap() = new.clone();
+        for folder in &folders {
+            let in_folder = fumble::path_in(&folder.path);
+            let Some(old_file) = old.file_for(&state.data_dir, &in_folder) else { continue };
+            if new.file_for(&state.data_dir, &in_folder).as_ref() == Some(&old_file) {
+                continue;
+            }
+            match std::fs::remove_file(&old_file) {
+                Ok(()) => removed += 1,
+                // No file there. In a font folder that only counts when the folder itself can be reached.
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound && (old != FumblePlace::Folders || Path::new(&folder.path).is_dir()) => {}
+                Err(_) => failed.push(folder.path.clone()),
+            }
+        }
+    }
+    // The index holds everything: write it out in the new place.
+    save_fumble(&state);
+    Ok(fumble_setting(&state, removed, failed))
+}
+
+/// Brings the main window back, from the tray or from the taskbar.
+fn show_main(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+/// Turns minimizing to the system tray on or off. The tray icon is only
+/// there while the setting is on.
+#[tauri::command]
+fn set_tray(app: AppHandle, state: State<AppState>, on: bool) -> R<()> {
+    state.tray.store(on, Ordering::Relaxed);
+    if !on {
+        app.remove_tray_by_id("main");
+        // Never leave the window hidden with no icon to bring it back.
+        if app.get_webview_window("main").map_or(false, |w| !w.is_visible().unwrap_or(true)) {
+            show_main(&app);
+        }
+        return Ok(());
+    }
+    if app.tray_by_id("main").is_some() {
+        return Ok(());
+    }
+    let show = MenuItem::with_id(&app, "show", "Show Font Fumbler", true, None::<&str>).map_err(e)?;
+    let quit = MenuItem::with_id(&app, "quit", "Quit", true, None::<&str>).map_err(e)?;
+    let menu = Menu::with_items(&app, &[&show, &quit]).map_err(e)?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Font Fumbler")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(&app).map_err(e)?;
+    Ok(())
+}
+
+/// The minimize button, while minimizing to the tray is on.
+#[tauri::command]
+fn to_tray(app: AppHandle, state: State<AppState>) -> R<()> {
+    let Some(win) = app.get_webview_window("main") else { return Ok(()) };
+    if state.tray.load(Ordering::Relaxed) && app.tray_by_id("main").is_some() {
+        win.hide().map_err(e)
+    } else {
+        win.minimize().map_err(e)
+    }
 }
 
 /// Queues the .fumble files for writing after something they hold changed.
 /// The writing happens on its own thread so a slow share never stalls the app.
 fn save_fumble(state: &AppState) {
+    if *state.fumble_place.lock().unwrap() == FumblePlace::Off {
+        return;
+    }
     if let Ok(docs) = state.lib.lock().unwrap().fumble_documents() {
         let _ = state.fumble_tx.lock().unwrap().send(docs);
     }
@@ -77,13 +350,22 @@ fn spawn_fumble_writer(app: AppHandle) -> std::sync::mpsc::Sender<Vec<(PathBuf, 
             while let Ok(newer) = rx.try_recv() {
                 docs = newer;
             }
+            let state = app.state::<AppState>();
             for (path, text) in docs {
-                if written.get(&path) == Some(&text) {
+                let _io = state.fumble_io.lock().unwrap();
+                // Where the setting keeps it now, which may have changed since it was queued.
+                let Some(target) = state.fumble_place.lock().unwrap().file_for(&state.data_dir, &path) else { break };
+                // Also written again when the file has gone since: moved
+                // with the setting, or removed by hand.
+                if written.get(&target) == Some(&text) && target.exists() {
                     continue;
                 }
-                match fumble::write_file(&path, &text) {
-                    Ok(()) => { written.insert(path, text); }
-                    Err(err) => { let _ = app.emit("fumble-error", format!("Could not save {}: {err}", path.display())); }
+                if target != path {
+                    let _ = std::fs::create_dir_all(target.parent().unwrap_or(Path::new("")));
+                }
+                match fumble::write_file(&target, &text) {
+                    Ok(()) => { written.insert(target, text); }
+                    Err(err) => { let _ = app.emit("fumble-error", format!("Could not save {}: {err}", target.display())); }
                 }
             }
         }
@@ -147,7 +429,7 @@ fn start_scan(app: &AppHandle, folder_id: i64) -> R<()> {
         }
         // Pick up collections and approvals stored with the folder first.
         // The file is read before taking the lock, in case the share is slow.
-        match fumble::read_file(&root) {
+        match read_fumble(&app.state::<AppState>(), &root) {
             Ok(text) => {
                 if let Err(err) = app.state::<AppState>().lib.lock().unwrap().apply_fumble(folder_id, text.as_deref()) {
                     let _ = app.emit("fumble-error", err.to_string());
@@ -634,10 +916,7 @@ fn main() {
             if let Some(path) = font_arg(argv.into_iter()) {
                 let _ = app.emit("open-file", path);
             }
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-            }
+            show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -657,14 +936,27 @@ fn main() {
                 last_file: Mutex::new(None),
                 loose: Mutex::new(HashSet::new()),
                 opened: Mutex::new(font_arg(std::env::args())),
+                tray: AtomicBool::new(false),
+                fumble_place: Mutex::new(FumblePlace::load(&dir)),
+                data_dir: dir.clone(),
+                fumble_io: Mutex::new(()),
             });
             // Closing the main window ends the app, terminal window included.
             if let Some(main) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
-                main.on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::Destroyed) {
-                        handle.exit(0);
+                let win = main.clone();
+                main.on_window_event(move |event| match event {
+                    tauri::WindowEvent::Destroyed => handle.exit(0),
+                    // Minimized from the taskbar or the keyboard: Windows says
+                    // so with a resize. Elsewhere only the app's own button
+                    // sends the window to the tray.
+                    tauri::WindowEvent::Resized(_) if cfg!(windows) => {
+                        let on = handle.state::<AppState>().tray.load(Ordering::Relaxed);
+                        if on && handle.tray_by_id("main").is_some() && win.is_minimized().unwrap_or(false) {
+                            let _ = win.hide();
+                        }
                     }
+                    _ => {}
                 });
             }
             // Pick up anything that changed on the share since last time.
@@ -697,6 +989,10 @@ fn main() {
             open_url,
             check_update,
             install_update,
+            set_tray,
+            fumble_place,
+            set_fumble_place,
+            to_tray,
             open_terminal_window,
             popout,
             terminal_themes,

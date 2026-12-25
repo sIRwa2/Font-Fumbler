@@ -137,9 +137,28 @@ menu entry and an uninstaller into `target\release\bundle\nsis\`.
   to the built-in theme.
 - **Categories** are read from data inside each font, which is often missing
   or wrong. Set a family's category by hand on its font page.
+- **Scripts:** the Scripts section in the left pane lists the writing
+  systems your fonts cover (Kannada, Japanese, Hangul, Chinese Simplified
+  and Traditional, Devanagari, Arabic, Urdu, Cyrillic, Greek and every
+  other script in Unicode) and filters the list on one. While it does, the
+  sample line is in that script, unless you typed your own. A script only
+  counts when the font covers enough of it to set text; a stray π does not
+  make a font Greek. In Settings, "My scripts" puts the ones you work in on
+  top, and you choose whether a font that covers several scripts is listed
+  under each or only under the one it is mainly made for.
+- **Unicode blocks:** in the toolbar, right of the health dots, pick a block (Dingbats, Enclosed
+  Alphanumerics, Mathematical Alphanumeric Symbols, ...) to see only the
+  fonts that cover it; the sample line then shows that block's characters.
+  A font covers a block when it has a quarter of its characters (200 is
+  enough for the very large blocks).
+- `ui/scripts.js` and `ui/blocks.js` are written from `core/src/scripts.rs`
+  and `core/src/blocks.rs` by `cargo run -p ff-core --example scripts --
+  ui`.
 - **Font health:** every font gets a green, orange or red dot. Green: looks
   fine. Orange: worth a check (misleading names, no license text, web-kit
-  conversion, incomplete alphabet). Red: the file is broken. The three dots
+  conversion, incomplete alphabet). Red: has problems (structural errors
+  that need a repaired copy to preview, characters that point at missing
+  glyphs, composite glyphs with missing or broken parts). The three dots
   in the toolbar filter the list by colour; pick one or more. The top of the
   Names card on a font page gives the reasons. A font the preview engine
   refuses is shown from a repaired copy and marked "repaired for preview";

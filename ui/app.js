@@ -15,6 +15,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const DEFAULT_TEXT = 'The quick brown fox jumps over the lazy dog';
 const CATS = ['sans serif', 'serif', 'monospace', 'display', 'handwriting', 'symbol', 'uncategorized'];
+// A category set by hand can be several at once, kept as "monospace, serif".
+const catsOf = (fam) => String(fam.category || '').split(',').map((c) => c.trim()).filter(Boolean);
 const WN = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black', 1000: 'ExtraBlack' };
 const wname = (w) => WN[clamp(Math.round(w / 100) * 100, 100, 1000)];
 
@@ -28,20 +30,64 @@ const S = {
   rows: [], q: '', sample: saved.sample || '', size: saved.size || 45,
   show: saved.show || { t: false, r: true, b: true, i: false }, cs: saved.cs || 'none',
   view: saved.view || 'list', theme: saved.theme || 'dark',
-  checked: new Set(), hideOthers: false, colls: new Set(), collMode: ['one', 'or', 'and'].includes(saved.collMode) ? saved.collMode : 'one', collSort: saved.collSort === 'az' ? 'az' : 'custom', dragColl: null, sideHidden: !!POP || !!saved.sideHidden, lastColl: null, paraSize: clamp(+saved.paraSize || 16, 8, 64), cat: null, folder: null, health: new Set(), sortDest: saved.sortDest || '', collapsed: saved.collapsed || {},
+  checked: new Set(), hideOthers: false, colls: new Set(), collMode: ['one', 'or', 'and'].includes(saved.collMode) ? saved.collMode : 'one', collSort: saved.collSort === 'az' ? 'az' : 'custom', dragColl: null, sideHidden: !!POP || !!saved.sideHidden, lastColl: null, paraSize: clamp(+saved.paraSize || 16, 8, 64), cat: null, ftype: null, script: null, allScripts: false, block: null, folder: null, health: new Set(), sortDest: saved.sortDest || '', collapsed: saved.collapsed || {}, tray: !!saved.tray, sideZoom: clamp(+saved.sideZoom || 100, 85, 150),
   open: null, addingColl: false,
+  // The scripts the user works in (codes, see scripts.js), and whether a
+  // family is listed under every script it covers or only its main one.
+  myScripts: Array.isArray(saved.myScripts) ? saved.myScripts.filter((c) => window.SCRIPTS[c]) : systemScripts(),
+  scriptMode: saved.scriptMode === 'main' ? 'main' : 'each',
 };
-function save() {
-  try { localStorage.setItem('ff', JSON.stringify({ sample: S.sample, size: S.size, show: S.show, cs: S.cs, view: S.view, theme: S.theme, sortDest: S.sortDest, collapsed: S.collapsed, collMode: S.collMode, collSort: S.collSort, sideHidden: POP ? !!saved.sideHidden : S.sideHidden, paraSize: S.paraSize, termSize: T.size })); } catch (e) {}
+/* A first guess at "my scripts", from the languages the system is set to. */
+function systemScripts() {
+  const BY_LANG = { ja: 'Jpan', ko: 'Hang', hi: 'Deva', mr: 'Deva', ne: 'Deva', bn: 'Beng', kn: 'Knda', ar: 'Arab', fa: 'Arab', ur: 'Urdu', he: 'Hebr', ru: 'Cyrl', uk: 'Cyrl', bg: 'Cyrl', sr: 'Cyrl', el: 'Grek', th: 'Thai', ta: 'Taml', te: 'Telu', ml: 'Mlym', gu: 'Gujr', pa: 'Guru', hy: 'Armn', ka: 'Geor', am: 'Ethi', km: 'Khmr', lo: 'Laoo', my: 'Mymr', si: 'Sinh' };
+  const out = [];
+  for (const l of navigator.languages || []) {
+    const c = /^zh/i.test(l) ? (/-(tw|hk|mo|hant)/i.test(l) ? 'Hant' : 'Hans') : BY_LANG[l.slice(0, 2).toLowerCase()];
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out;
 }
-const sampleText = () => S.sample.trim() || DEFAULT_TEXT;
+/* The Unicode block the list is narrowed to, as blocks.js has it: [first, last, name]. */
+const blockOf = (start) => window.UNICODE_BLOCKS.find((b) => b[0] === start);
+/* A line of a block's own characters, to show it in. */
+const blockSamples = new Map();
+function blockSample(start) {
+  if (!blockSamples.has(start)) {
+    const b = blockOf(start), out = [];
+    // Not the positions that are empty, invisible, or marks that need a letter to sit on.
+    for (let cp = b ? b[0] : 1; b && cp <= b[1] && out.length < 24; cp++) {
+      const ch = String.fromCodePoint(cp);
+      if (!/[\p{Cn}\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{M}]/u.test(ch)) out.push(ch);
+    }
+    blockSamples.set(start, out.join(' '));
+  }
+  return blockSamples.get(start);
+}
+const scriptName = (c) => (window.SCRIPTS[c] || [c])[0];
+/* Tags that belong together: a font mainly made for one of them still counts
+   under the others when "main script only" is chosen. */
+const SCRIPT_GROUP = { Hani: 'cjk', Jpan: 'cjk', Hans: 'cjk', Hant: 'cjk', Hrkt: 'cjk', Hang: 'cjk', Urdu: 'Arab' };
+const scriptGroup = (c) => SCRIPT_GROUP[c] || c;
+function inScript(fam, c) {
+  const list = fam.scripts || [];
+  return list.includes(c) && (S.scriptMode === 'each' || scriptGroup(c) === scriptGroup(list[0]));
+}
+function save() {
+  try { localStorage.setItem('ff', JSON.stringify({ sample: S.sample, size: S.size, show: S.show, cs: S.cs, view: S.view, theme: S.theme, sortDest: S.sortDest, collapsed: S.collapsed, tray: S.tray, sideZoom: S.sideZoom, collMode: S.collMode, collSort: S.collSort, myScripts: S.myScripts, scriptMode: S.scriptMode, sideHidden: POP ? !!saved.sideHidden : S.sideHidden, paraSize: S.paraSize, termSize: T.size })); } catch (e) {}
+}
+// The size of the text in the left pane, as a percentage; the pane grows with it.
+const applySideZoom = () => document.documentElement.style.setProperty('--sidezoom', S.sideZoom / 100);
+applySideZoom();
+// Your own sample text if you typed one; else, while the list is narrowed to
+// a Unicode block or a script, a line of that block or in that script.
+const sampleText = () => S.sample.trim() || (S.block != null && blockSample(S.block)) || (S.script && (window.SCRIPTS[S.script] || [])[1]) || DEFAULT_TEXT;
 const tt = () => (S.cs === 'upper' ? 'uppercase' : S.cs === 'lower' ? 'lowercase' : 'none');
 
 /* ---------- font health: green / orange / red ---------- */
 const LEVEL_TEXT = { ok: 'Looks fine', warn: 'Worth a check', bad: 'Has problems', unknown: 'Not checked yet', dead: 'Cannot be previewed' };
 /* True when the preview engine could not load one of the family's files, even after repair. */
 const isDead = (fam) => fam.faces.some((f) => f.loads === 3);
-const LICENSE_BIT = 128, BAD_BITS = 3;
+const LICENSE_BIT = 128, BAD_BITS = 1 | 2 | 2048; // meta::health::BAD
 /* A family's verdict from the checks stored in the index. Marking it OK
    makes it green; a license note settles the "no license text" check. */
 function levelOf(fam) {
@@ -50,8 +96,8 @@ function levelOf(fam) {
   if (fam.approved) return 'ok';
   if (fam.health < 0) return 'unknown';
   const m = fam.health & ~(fam.license ? LICENSE_BIT : 0);
-  // A file the preview could only show after repair is worth a check too.
-  return m & BAD_BITS ? 'bad' : m || fam.faces.some((f) => f.loads === 2) ? 'warn' : 'ok';
+  // A file the preview could only show after repair has structural errors: a problem too.
+  return m & BAD_BITS || fam.faces.some((f) => f.loads === 2) ? 'bad' : m ? 'warn' : 'ok';
 }
 function dot(fam) {
   const l = levelOf(fam), t = l !== 'dead' && fam.approved ? 'Marked as OK by you' : LEVEL_TEXT[l];
@@ -328,12 +374,23 @@ function inSelectedCollections(fam) {
   const has = (id) => (id === 0 ? !fam.collections.length : fam.collections.includes(id));
   return S.collMode === 'and' ? [...S.colls].every(has) : [...S.colls].some(has);
 }
+/* The file types a family comes in, from the extensions of its files. */
+const FTYPES = ['ttf', 'otf', 'ttc', 'otc', 'woff', 'woff2', 'bdf'];
+const typesMemo = new WeakMap();
+function typesOf(fam) {
+  let t = typesMemo.get(fam);
+  if (!t) { t = new Set(fam.faces.map((x) => (/\.([^.\\/]+)$/.exec(x.path) || ['', ''])[1].toLowerCase())); typesMemo.set(fam, t); }
+  return t;
+}
 function refilter() {
   const q = S.q.trim().toLowerCase();
   S.rows = S.families.filter((f) =>
     (!q || f.key.includes(q)) &&
     inSelectedCollections(f) &&
-    (!S.cat || f.category === S.cat) &&
+    (!S.cat || catsOf(f).includes(S.cat)) &&
+    (!S.ftype || typesOf(f).has(S.ftype)) &&
+    (!S.script || inScript(f, S.script)) &&
+    (S.block == null || (f.blocks || []).includes(S.block)) &&
     (!S.folder || f.faces.some((x) => x.folder_id === S.folder)) &&
     (!S.health.size || S.health.has(levelOf(f))) &&
     (!S.hideOthers || S.checked.has(f.key)));
@@ -393,7 +450,7 @@ function renderSide() {
     sec.classList.toggle('collapsed', shut);
     $('.stog', sec).setAttribute('aria-expanded', !shut);
   });
-  const all = !S.colls.size && !S.cat && !S.folder;
+  const all = !S.colls.size && !S.cat && !S.ftype && !S.script && S.block == null && !S.folder;
   $('#collBar').hidden = S.collections.length < 2;
   $$('[data-collmode]').forEach((b) => b.setAttribute('aria-pressed', S.collMode === b.dataset.collmode));
   $$('[data-collsort]').forEach((b) => b.setAttribute('aria-pressed', S.collSort === b.dataset.collsort));
@@ -428,10 +485,40 @@ function renderSide() {
   if (inp) { inp.focus(); inp.select(); }
 
   const counts = {};
-  for (const f of S.families) counts[f.category] = (counts[f.category] || 0) + 1;
+  for (const f of S.families) for (const c of catsOf(f)) counts[c] = (counts[c] || 0) + 1;
   h = '';
   for (const c of CATS) if (counts[c]) h += `<button class="item${S.cat === c ? ' on' : ''}" data-cat="${c}"><span class="dot"></span><span class="n">${c}</span><span class="c">${counts[c]}</span></button>`;
   $('#cats').innerHTML = h || `<div class="empty-side">Categories appear once fonts are indexed.</div>`;
+
+  // A family with both a TTF and an OTF file counts under each.
+  const tcounts = {};
+  for (const f of S.families) for (const t of typesOf(f)) tcounts[t] = (tcounts[t] || 0) + 1;
+  h = '';
+  for (const t of [...FTYPES, ...Object.keys(tcounts).filter((x) => !FTYPES.includes(x)).sort()]) if (tcounts[t]) h += `<button class="item${S.ftype === t ? ' on' : ''}" data-ftype="${esc(t)}"><span class="dot"></span><span class="n">${esc(t.toUpperCase())}</span><span class="c">${tcounts[t]}</span></button>`;
+  $('#ftypes').innerHTML = h || `<div class="empty-side">File types appear once fonts are indexed.</div>`;
+
+  // Scripts: your own first, then the rest with the most fonts on top. A
+  // library can hold a hundred of them, so only the first few show at once.
+  const sc = {};
+  for (const f of S.families) for (const c of f.scripts || []) if (inScript(f, c)) sc[c] = (sc[c] || 0) + 1;
+  const mine = S.myScripts.filter((c) => sc[c]);
+  const order = [...mine, ...Object.keys(sc).filter((c) => !mine.includes(c)).sort((a, b) => sc[b] - sc[a] || scriptName(a).localeCompare(scriptName(b)))];
+  const few = Math.max(8, mine.length);
+  h = '';
+  order.forEach((c, i) => {
+    if (!S.allScripts && i >= few && c !== S.script) return;
+    h += `<button class="item${S.script === c ? ' on' : ''}${mine.includes(c) ? ' mine' : ''}" data-script="${c}" title="${esc(scriptName(c))}${mine.includes(c) ? ' · one of your scripts' : ''}"><span class="dot"></span><span class="n">${esc(scriptName(c))}</span><span class="c">${sc[c]}</span></button>`;
+  });
+  if (order.length > few) h += `<button class="item more" data-morescripts>${S.allScripts ? 'Show fewer' : `Show all ${order.length} scripts`}</button>`;
+  $('#scripts').innerHTML = h || `<div class="empty-side">Scripts appear once fonts are indexed.</div>`;
+
+  // Unicode blocks: there are hundreds, so they are picked from a list in
+  // the toolbar, in the order of the character table.
+  const bc = new Map();
+  for (const f of S.families) for (const b of f.blocks || []) bc.set(b, (bc.get(b) || 0) + 1);
+  h = bc.size ? `<select id="blockPick" aria-label="Show only fonts that cover this Unicode block" title="Show only fonts that cover this Unicode block"><option value="">Any Unicode block</option>${window.UNICODE_BLOCKS.filter((b) => bc.has(b[0])).map((b) => `<option value="${b[0]}"${S.block === b[0] ? ' selected' : ''}>${esc(b[2])} · ${bc.get(b[0])}</option>`).join('')}</select>` : '';
+  // Rebuilding the list would close it under someone choosing from it.
+  if ($('#blocks').dataset.sig !== h) { $('#blocks').dataset.sig = h; $('#blocks').innerHTML = h; }
 }
 
 /* ---------- toolbar ---------- */
@@ -493,7 +580,7 @@ function rowHtml(fam, i) {
   const p = picks(fam), chk = S.checked.has(fam.key);
   let h = `<div class="row${T.open && T.key === fam.key ? ' cur' : ''}" draggable="true" data-key="${esc(fam.key)}" style="top:${i * V.h}px;height:${V.h}px">
     <div class="rhead"><span class="grip"></span><input type="checkbox" ${chk ? 'checked' : ''} aria-label="Compare ${esc(fam.name)}">
-    ${dot(fam)}<button class="name" data-open>${esc(fam.name)}</button>${instMark(fam)}<span class="meta">· ${stylesLabel(fam)}</span><span class="cat">${fam.category}</span>${tagsHtml(fam, true)}${scaledNote(p.r.face)}</div>`;
+    ${dot(fam)}<button class="name" data-open>${esc(fam.name)}</button>${instMark(fam)}<span class="meta">· ${stylesLabel(fam)}</span>${catsOf(fam).map((c) => `<span class="cat">${esc(c)}</span>`).join('')}${tagsHtml(fam, true)}${scaledNote(p.r.face)}</div>`;
   for (const k of lineKeys()) {
     const x = p[k];
     if (!x) { h += `<div class="line" style="height:${V.lineH}px"><span class="lab">Italic</span><div class="none">No italic in this family</div></div>`; continue; }
@@ -512,7 +599,7 @@ function cardHtml(fam, i) {
   const col = i % V.per, row = Math.floor(i / V.per);
   want(x.face);
   return `<div class="card${chk ? ' sel' : ''}${T.open && T.key === fam.key ? ' cur' : ''}" draggable="true" data-key="${esc(fam.key)}" style="left:${CARD.pad + col * (V.cw + CARD.gap)}px;top:${CARD.pad + row * V.h}px;width:${V.cw}px;height:${CARD.h}px">
-    <div class="top"><input type="checkbox" ${chk ? 'checked' : ''} aria-label="Compare ${esc(fam.name)}"><span class="spacer"></span><span class="meta">${fam.category}</span>${dot(fam)}</div>
+    <div class="top"><input type="checkbox" ${chk ? 'checked' : ''} aria-label="Compare ${esc(fam.name)}"><span class="spacer"></span><span class="meta">${esc(catsOf(fam).join(', '))}</span>${dot(fam)}</div>
     <div class="big${faceState(x.face)}" data-face="${x.face.id}" style="${fontCss(x.face, x.w, x.axis)};${fitCss(x.face, 72)}">${esc(cardLetters())}</div>
     <div class="nrow"><button class="name" data-open>${esc(fam.name)}</button>${instMark(fam)}</div>
     <div class="tags"><span class="meta">${stylesLabel(fam)}</span>${tagsHtml(fam, false)}</div></div>`;
@@ -524,7 +611,7 @@ function renderRows(force) {
     V.first = V.last = -1; sp.style.height = '100%';
     sp.innerHTML = !S.folders.length
       ? `<div class="blank"><h3>Point Font Fumbler at your fonts</h3><p>Add the network folder that holds your font files. It is scanned once, then only changes are picked up.</p><button class="btn pri" data-addfolder>Add font folder</button></div>`
-      : S.families.length ? `<div class="blank"><h3>No fonts match</h3><p>Clear the search, or pick another collection or category.</p></div>`
+      : S.families.length ? `<div class="blank"><h3>No fonts match</h3><p>Clear the search, or pick another collection, category or file type.</p></div>`
       : `<div class="blank"><h3>${S.scanning.size ? 'Scanning…' : 'No fonts found'}</h3><p>${S.scanning.size ? 'Fonts show up here as they are read.' : 'No font files were found in the library folders.'}</p></div>`;
     return;
   }
@@ -552,7 +639,7 @@ function renderAll() {
   $('#scroll').hidden = !!S.open; $('#detail').hidden = !S.open;
   if (S.open) renderDetail(); else { metrics(); renderRows(true); }
 }
-function setFilter(patch) { Object.assign(S, patch, { open: null }); refilter(); renderSide(); renderBar(); renderStatus(); renderAlpha(); $('#scroll').hidden = false; $('#detail').hidden = true; relayout(false); }
+function setFilter(patch) { Object.assign(S, patch, { open: null }); loadMissing(); refilter(); renderSide(); renderBar(); renderStatus(); renderAlpha(); $('#scroll').hidden = false; $('#detail').hidden = true; relayout(false); }
 
 let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2600); }
@@ -1152,6 +1239,7 @@ $('#termPop').addEventListener('click', (e) => {
   if (e.target.closest('[data-termclose]')) return closeTermPop();
   if (e.target.closest('[data-termpage]') && T.key && S.byKey.has(T.key)) return openFamily(T.key, T.face).catch(showError);
 });
+document.addEventListener('change', (e) => { if (e.target.id === 'blockPick') setFilter({ block: e.target.value === '' ? null : +e.target.value }); });
 $('#termSize').addEventListener('input', (e) => { T.size = +e.target.value; save(); renderTermPop(); });
 /* Drag the floating terminal by its title bar. */
 $('#termHead').addEventListener('pointerdown', (e) => {
@@ -1180,7 +1268,7 @@ function renderDetail() {
     const checks = i.checks.slice();
     const fit = F.fit.get(f.id);
     if (fit && Math.abs(fit.s - 1) > 0.02) checks.push({ level: 'info', text: `Draws much ${fit.s < 1 ? 'larger' : 'smaller'} than its stated size (list previews show it at ${Math.round(fit.s * 100)}%).` });
-    if (f.loads === 2 && !checks.some((c) => c.bit === 1)) checks.push({ level: 'warn', text: 'The file has structural errors that make the preview engine refuse it, so the preview uses a repaired copy. Windows itself is more forgiving.' });
+    if (f.loads === 2 && !checks.some((c) => c.bit === 1)) checks.push({ level: 'bad', text: 'The file has structural errors that make the preview engine refuse it, so the preview uses a repaired copy. Windows itself is more forgiving.' });
     if (F.failed.has(f.id)) checks.push({ level: 'bad', text: f.loads === 3 ? 'The preview engine refuses this file, even after repair.' : 'The file could not be read just now.' });
     const covered = (c) => c.bit === LICENSE_BIT && !!fam.license;
     const open = checks.filter((c) => !covered(c));
@@ -1199,7 +1287,7 @@ function renderDetail() {
     info = `<section><h3 class="sec">Names</h3>
       <div class="health ${level}"><span class="hd ${level}"></span><b>${verdict}</b>${checks.length ? `<ul${fam.approved ? ' class="muted"' : ''}>${checks.map((c) => `<li class="${c.level === 'info' ? 'fyi' : c.level}${covered(c) ? ' covered' : ''}">${esc(c.text)}${covered(c) ? ' Covered by your license note.' : ''}</li>`).join('')}</ul>` : '<span class="meta">No naming, license or structure problems found in this file.</span>'}${manual}</div>
       ${dl(i.names)}</section>
-      <section><h3 class="sec">Classification</h3>${dl([['Category', fam.category + (fam.category_manual ? ' (set by you)' : '')], ['Weight class', i.weight + ' · ' + wname(i.weight)], ['Width class', i.width + ' · ' + WIDTHS[i.width]], ['Italic', i.italic ? 'Yes' : 'No'], ['Monospaced', i.mono_text], ['PANOSE', i.panose], ['Vendor ID', i.vendor], ['Variable axes', i.axes.map((a) => `${a.tag} ${a.min}–${a.max}`).join('\n')]])}</section>
+      <section><h3 class="sec">Classification</h3>${dl([['Category', catsOf(fam).join(', ') + (fam.category_manual ? ' (set by you)' : '')], ['Weight class', i.weight + ' · ' + wname(i.weight)], ['Width class', i.width + ' · ' + WIDTHS[i.width]], ['Italic', i.italic ? 'Yes' : 'No'], ['Monospaced', i.mono_text], ['Scripts', (i.scripts || []).map((s) => (s.total ? `${s.name} · ${s.count.toLocaleString()} of ${s.total.toLocaleString()}` : s.name)).join('\n')], ['PANOSE', i.panose], ['Vendor ID', i.vendor], ['Variable axes', i.axes.map((a) => `${a.tag} ${a.min}–${a.max}`).join('\n')]])}</section>
       <section><h3 class="sec">Metrics</h3>${dl([['Units per em', i.units_per_em], ['Ascender', i.ascender], ['Descender', i.descender], ['Cap height', i.cap_height], ['x-height', i.x_height], ['Glyphs', i.glyphs.toLocaleString()], ['Characters', i.codepoints.toLocaleString()]])}</section>
       <section><h3 class="sec">File</h3>${dl([['Format', i.format], ['File', file], ['Size', fmtBytes(i.file_size)], ['Folder', fam.dropped ? '' : dir]])}</section>
       <section><h3 class="sec">OpenType features</h3><div class="feats">${i.features.length ? i.features.map((x) => `<code>${esc(x)}</code>`).join('') : '<span class="meta">None</span>'}</div></section>`;
@@ -1216,7 +1304,7 @@ function renderDetail() {
         ${fam.faces.some((x) => x.manual) ? '<button class="btn" data-autofam title="Undo the moves made by hand for the styles shown here">Back to automatic</button><span class="meta">grouped by hand</span>' : ''}
         <button class="btn" data-sortfam title="Move this family's font files on disk into a folder named after the family">Move to family folder…</button></div>`}
       ${fam.loose ? `<div class="hrow"><span class="k">Library</span><span class="meta">${fam.dropped ? 'Dropped file, not in your library.' : 'Not in your library.'}</span>${fam.dropped ? '' : '<button class="btn" data-addloose>Add its folder to the library</button>'}</div>` : `
-      <div class="hrow"><span class="k">Category</span><select id="catSel" aria-label="Category"><option value="">auto (from font)</option>${CATS.map((c) => `<option${fam.category_manual && fam.category === c ? ' selected' : ''}>${c}</option>`).join('')}</select><span class="meta">${fam.category_manual ? '' : 'read as ' + fam.category}</span></div>
+      <div class="hrow"><span class="k">Category</span><button class="chip" data-setcat="" aria-pressed="${!fam.category_manual}" title="Use the category read from the font">auto</button>${CATS.map((c) => `<button class="chip" data-setcat="${c}" aria-pressed="${catsOf(fam).includes(c)}" title="A font can be in more than one category: click to add or remove this one">${c}</button>`).join('')}<span class="meta">${fam.category_manual ? 'set by you' : 'read from the font'}</span></div>
       <div class="hrow"><span class="k">Collections</span>${shownCollections().map((c) => `<button class="chip${isHue(c.color) ? ' hue' : ''}"${hueAttr(c)} data-toggle="${c.id}" aria-pressed="${fam.collections.includes(c.id)}">${esc(c.name)}</button>`).join('') || '<span class="meta">No collections yet</span>'}</div>`}</div>
     <div class="dbody"><div class="dmain">
       <div class="box spec sample${pend}" data-face="${f.id}" style="${dFont()}"><div class="aa" style="${fitBox(f, 150, 1)}">Aa</div><div class="abc" style="${fitBox(f, 32, 1.6)}"><div>ABCDEFGHIJKLMNOPQRSTUVWXYZ</div><div>abcdefghijklmnopqrstuvwxyz</div><div>0123456789 !?&amp;@#%(){}[]</div></div></div>
@@ -1321,7 +1409,7 @@ $('#side').addEventListener('click', async (e) => {
       return reload();
     }
     if ((b = t.closest('[data-editcoll]'))) return collDialog(+b.dataset.editcoll);
-    if (t.closest('[data-all]')) { S.colls.clear(); return setFilter({ cat: null, folder: null }); }
+    if (t.closest('[data-all]')) { S.colls.clear(); return setFilter({ cat: null, ftype: null, script: null, block: null, folder: null }); }
     if ((b = t.closest('[data-collmode]'))) {
       S.collMode = b.dataset.collmode; save();
       if (S.collMode === 'one' && S.colls.size > 1) { const keep = S.colls.has(S.lastColl) ? S.lastColl : [...S.colls][0]; S.colls.clear(); S.colls.add(keep); }
@@ -1332,6 +1420,9 @@ $('#side').addEventListener('click', async (e) => {
     if (t.closest('[data-nocoll]')) { pickCollection(0, e.ctrlKey || e.metaKey); return setFilter({}); }
     if ((b = t.closest('[data-coll]'))) { pickCollection(+b.dataset.coll, e.ctrlKey || e.metaKey); return setFilter({}); }
     if ((b = t.closest('[data-cat]'))) return setFilter({ cat: S.cat === b.dataset.cat ? null : b.dataset.cat });
+    if ((b = t.closest('[data-ftype]'))) return setFilter({ ftype: S.ftype === b.dataset.ftype ? null : b.dataset.ftype });
+    if ((b = t.closest('[data-script]'))) return setFilter({ script: S.script === b.dataset.script ? null : b.dataset.script });
+    if (t.closest('[data-morescripts]')) { S.allScripts = !S.allScripts; return renderSide(); }
   } catch (err) { showError(err); }
 });
 $('#side').addEventListener('keydown', async (e) => {
@@ -1454,8 +1545,18 @@ det.addEventListener('change', async (e) => {
     try { await invoke('set_license', { key: fam.key, license }); fam.license = license; refilter(); renderStatus(); renderDetail(); } catch (err) { showError(err); }
     return;
   }
-  if (e.target.id !== 'catSel') return;
-  try { await invoke('set_category', { key: S.open, category: e.target.value || null }); await reload(); } catch (err) { showError(err); }
+});
+/* Category chips on the font page: each click adds or removes one; "auto"
+   goes back to what the font says. */
+$('#detail').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-setcat]'); if (!b) return;
+  const fam = S.byKey.get(S.open); if (!fam) return;
+  const c = b.dataset.setcat;
+  let set = [];
+  if (c === 'uncategorized') set = catsOf(fam).includes(c) && fam.category_manual ? [] : [c];
+  else if (c) { set = catsOf(fam).filter((x) => x !== 'uncategorized'); set = set.includes(c) ? set.filter((x) => x !== c) : [...set, c]; }
+  set = CATS.filter((x) => set.includes(x)); // none left: back to automatic
+  try { await invoke('set_category', { key: fam.key, category: set.join(', ') || null }); await reload(); } catch (err) { showError(err); }
 });
 /* Font files dragged in from Explorer. */
 const isFileDrag = (e) => !dragKey && e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -1473,7 +1574,87 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mod
 
 if (TAURI) {
   const win = TAURI.window.getCurrentWindow();
-  $('#winMin').onclick = () => win.minimize();
+  // With "minimize to tray" on, the window goes to the tray instead of the taskbar.
+  $('#winMin').onclick = () => (S.tray && !POP ? invoke('to_tray').catch(() => win.minimize()) : win.minimize());
+  if (!POP) {
+    const TRAY_NAME = /Mac/i.test(navigator.platform) ? 'menu bar' : 'system tray';
+    if (S.tray) invoke('set_tray', { on: true }).catch(() => {});
+    $('#settingsBtn').hidden = false;
+    $('#settingsBtn').onclick = () => {
+      const el = $('#modal'); el.hidden = false;
+      el.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">Settings</h2>
+        <div class="setting"><span class="fplace"><b>Join the Discord</b><small>Ask questions, share what you made and follow what is coming next.</small><button class="btn" data-url="https://discord.gg/MPUnFzcdE7" style="margin-top:8px">Open Discord</button></span></div>
+        <label class="setting"><input type="checkbox" id="setTray" ${S.tray ? 'checked' : ''}><span><b>Minimize to the ${TRAY_NAME}</b><small>Minimizing hides the window and leaves an icon in the ${TRAY_NAME}. Click the icon, or use its menu, to bring Font Fumbler back. Closing the window still quits.</small></span></label>
+        <div class="setting"><span class="fplace"><b>Text size in the left pane</b><small>Makes the folders, collections, categories and font names in the left pane smaller or larger. The pane grows with it.</small>
+          <label class="sizer small"><span class="a1">A</span><input id="setSideZoom" type="range" min="85" max="150" step="5" value="${S.sideZoom}" aria-label="Text size in the left pane"><span class="a2">A</span><output>${S.sideZoom}%</output><button class="link" data-sidezoom-reset>Reset</button></label></span></div>
+        <div class="setting"><span class="fplace"><b>My scripts</b><small>The writing systems you work in. They come first under Scripts in the left pane.</small><span class="chips" id="setScripts"></span></span></div>
+        <div class="setting"><span class="fplace"><b>Fonts that cover several scripts</b><small>Many fonts cover more than one script: Latin with Greek and Cyrillic, or Kannada with basic Latin.</small>
+          <label><input type="radio" name="scriptMode" value="each" ${S.scriptMode === 'each' ? 'checked' : ''}><span>List them under every script they cover</span></label>
+          <label><input type="radio" name="scriptMode" value="main" ${S.scriptMode === 'main' ? 'checked' : ''}><span>List them under their main script only<small>The script the font is mainly made for. A Japanese font still counts under Kana and Han.</small></span></label></span></div>
+        <div class="setting" id="setFumble"></div>
+        <div class="dbtns"><button class="btn pri" data-close>Done</button></div></div>`;
+      drawMyScripts();
+      invoke('fumble_place').then(drawFumble).catch(showError);
+    };
+    /* A chip for every script in the library, and for those picked before. */
+    const drawMyScripts = () => {
+      const el = $('#setScripts'); if (!el) return;
+      const have = new Set(S.myScripts);
+      for (const f of S.families) for (const c of f.scripts || []) have.add(c);
+      const list = [...have].sort((a, b) => scriptName(a).localeCompare(scriptName(b)));
+      el.innerHTML = list.map((c) => `<button class="chip" data-myscript="${c}" aria-pressed="${S.myScripts.includes(c)}">${esc(scriptName(c))}</button>`).join('') || '<small>Scripts appear here once fonts are indexed.</small>';
+    };
+    /* Where the .fumble files are kept: next to the fonts, all in one folder, or nowhere. */
+    let fplace = null;
+    const drawFumble = (r) => {
+      fplace = r;
+      const el = $('#setFumble'); if (!el) return;
+      const opt = (v, name, note) => `<label><input type="radio" name="fplace" value="${v}" ${r.kind === v ? 'checked' : ''}><span>${name}${note ? `<small>${note}</small>` : ''}</span></label>`;
+      el.innerHTML = `<span class="fplace"><b>Where .fumble files are kept</b><small>They hold your collections, OK marks, license notes and hand-set categories. You are asked before they are taken out of the font folders.</small>
+        ${opt('folders', 'In each font folder', 'They travel with the fonts and reach others who open the folder.')}
+        ${opt('app', "In Font Fumbler's own folder", esc(r.app_dir))}
+        ${opt('dir', 'In a folder of your choice', (r.dir ? esc(r.dir) + ' · ' : '') + `<button class="link" data-fdir>${r.dir ? 'Change…' : 'Choose…'}</button>`)}
+        ${opt('off', 'Nowhere', 'No .fumble files are kept. Everything stays on this PC only.')}</span>`;
+    };
+    const setFumble = async (kind, pick) => {
+      const was = fplace; if (!was) return;
+      let dir = was.dir;
+      if (kind === 'dir' && (pick || !dir)) {
+        dir = await invoke('pick_folder').catch(() => null);
+        if (!dir) return drawFumble(was);
+      }
+      try {
+        const r = await invoke('set_fumble_place', { kind, dir });
+        drawFumble(r);
+        if (r.kind === was.kind && r.dir === was.dir) return; // cancelled in the warning
+        const n = `${r.removed} .fumble file${r.removed === 1 ? '' : 's'}`;
+        const msg = r.kind === 'off' ? `Removed ${n}` : r.kind === 'folders' ? '.fumble files are kept in the font folders again' : `.fumble files are now kept in ${r.kind === 'app' ? r.app_dir : r.dir}`;
+        toast(msg + (r.failed.length ? `. The old file could not be removed for: ${r.failed.join(', ')}` : ''));
+      } catch (err) { drawFumble(was); showError(err); }
+    };
+    const setSideZoom = (v) => {
+      S.sideZoom = clamp(+v || 100, 85, 150); save(); applySideZoom();
+      const r = $('#setSideZoom'); if (r) { r.value = S.sideZoom; r.parentElement.querySelector('output').textContent = S.sideZoom + '%'; }
+    };
+    $('#modal').addEventListener('input', (e) => { if (e.target.id === 'setSideZoom') setSideZoom(e.target.value); });
+    $('#modal').addEventListener('click', (e) => { if (e.target.closest('[data-sidezoom-reset]')) { e.preventDefault(); setSideZoom(100); } });
+    $('#modal').addEventListener('click', (e) => { const b = e.target.closest('[data-url]'); if (b) { e.preventDefault(); openUrl(b.dataset.url).catch(showError); } });
+    $('#modal').addEventListener('click', (e) => { if (e.target.closest('[data-fdir]')) { e.preventDefault(); setFumble('dir', true); } });
+    $('#modal').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-myscript]'); if (!b) return;
+      e.preventDefault();
+      const c = b.dataset.myscript, at = S.myScripts.indexOf(c);
+      if (at < 0) S.myScripts.push(c); else S.myScripts.splice(at, 1);
+      save(); drawMyScripts(); renderSide();
+    });
+    $('#modal').addEventListener('change', (e) => {
+      if (e.target.name === 'scriptMode') { S.scriptMode = e.target.value; save(); refilter(); return renderAll(); }
+      if (e.target.name === 'fplace') return setFumble(e.target.value, false);
+      if (e.target.id !== 'setTray') return;
+      const on = e.target.checked;
+      invoke('set_tray', { on }).then(() => { S.tray = on; save(); }).catch((err) => { e.target.checked = S.tray; showError(err); });
+    });
+  }
   let appVer = '', verNote = '';
   // The version opens the list of changes; hovering it tells whether it is the newest.
   const showVer = () => { const b = $('#appVer'); b.hidden = !appVer; b.textContent = 'v' + appVer; b.title = (verNote ? verNote + '. ' : '') + 'Click to see what is new.'; };
@@ -1489,7 +1670,7 @@ if (TAURI) {
   let lastReload = 0;
   TAURI.event.listen('open-file', (e) => openLoose(e.payload).catch(showError));
   TAURI.event.listen('fumble-error', (e) => toast(e.payload));
-  /* Updates: a quiet look at startup; a button in the status bar when there is one. */
+  /* Updates: a quiet look at startup; a button beside the version in the sidebar when there is one. */
   if (!POP) {
     const upd = $('#updBtn');
     let updVer = '';

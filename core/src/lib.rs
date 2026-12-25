@@ -2,11 +2,13 @@
 //! No UI dependencies, so it can be built and tested on its own.
 
 pub mod bdf;
+pub mod blocks;
 pub mod formats;
 pub mod fumble;
 pub mod group;
 pub mod meta;
 pub mod scan;
+pub mod scripts;
 pub mod sort;
 pub mod themes;
 
@@ -22,7 +24,9 @@ use std::path::Path;
 /// 7: that rule is replaced by grouping on name plus origin (see `group`).
 /// 8: monospaced is measured from glyph widths, so every file is read again.
 /// 9: width words ("Narrow", "XNar", "Condensed") no longer split a family.
-const INDEX_VERSION: i64 = 9;
+/// 10: broken composite glyphs are a health check and scripts are detected,
+/// so every file is read again.
+const INDEX_VERSION: i64 = 10;
 
 pub const FONT_EXTENSIONS: [&str; 7] = ["ttf", "otf", "ttc", "otc", "woff", "woff2", "bdf"];
 
@@ -83,6 +87,13 @@ pub(crate) fn connect(db_path: &Path) -> Result<Connection> {
     // Origins need the files read once more.
     if !has_column(&conn, "faces", "origin")? {
         conn.execute_batch("ALTER TABLE faces ADD COLUMN origin TEXT; ALTER TABLE faces ADD COLUMN ident TEXT; ALTER TABLE faces ADD COLUMN family_name TEXT; UPDATE files SET mtime=-1;")?;
+    }
+    // Which scripts a face covers (see `scripts`); read from the files anew.
+    if !has_column(&conn, "faces", "scripts")? {
+        conn.execute_batch("ALTER TABLE faces ADD COLUMN scripts TEXT; UPDATE files SET mtime=-1;")?;
+    }
+    if !has_column(&conn, "faces", "blocks")? {
+        conn.execute_batch("ALTER TABLE faces ADD COLUMN blocks TEXT; UPDATE files SET mtime=-1;")?;
     }
     if !has_column(&conn, "family_meta", "link")? {
         conn.execute_batch("ALTER TABLE family_meta ADD COLUMN link TEXT NOT NULL DEFAULT '';")?;
@@ -296,6 +307,12 @@ pub struct Family {
     pub link: String,
     /// A font with this family name is installed on this PC.
     pub installed: bool,
+    /// Codes of the scripts its fonts cover (see `scripts`), the one the
+    /// family is mainly made for first.
+    pub scripts: Vec<String>,
+    /// The Unicode blocks its fonts cover (see `blocks`), each as its first
+    /// position.
+    pub blocks: Vec<u32>,
     pub faces: Vec<Face>,
 }
 
@@ -335,7 +352,7 @@ impl Library {
         self.regroup_carrying()?;
         let tx = self.conn.transaction()?;
         tx.execute_batch("DELETE FROM installed")?; // family names are worked out afresh at the next scan
-        if version < 8 {
+        if version < 10 {
             tx.execute_batch("UPDATE files SET mtime=-1")?; // read every file again
         }
         tx.commit()?;
@@ -606,6 +623,8 @@ impl Library {
             faces: Vec<Face>,
             health: Option<i64>,
             base_key: String,
+            scripts: Vec<String>,
+            blocks: Vec<String>,
         }
         let married: std::collections::HashSet<String> = {
             let mut st = self.conn.prepare("SELECT name_key FROM family_alias")?;
@@ -616,14 +635,16 @@ impl Library {
         let mut st = self.conn.prepare(
             "SELECT a.id, f.path, a.face_index, f.folder_id, a.family, a.family_key, a.subfamily,
                     a.weight, a.width, a.italic, a.variable, a.wght_min, a.wght_max, a.ital_axis, a.slnt_min, a.category, a.health, a.loads, a.family_name,
-                    EXISTS(SELECT 1 FROM face_override o WHERE o.ident=a.ident)
+                    EXISTS(SELECT 1 FROM face_override o WHERE o.ident=a.ident), a.scripts, a.blocks
              FROM faces a JOIN files f ON f.id=a.file_id
              ORDER BY a.family_key, a.italic, a.weight, a.width, f.path",
         )?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let key: String = r.get(5)?;
-            let acc = fams.entry(key).or_insert_with(|| Acc { name: String::new(), cats: HashMap::new(), faces: Vec::new(), health: None, base_key: String::new() });
+            let acc = fams.entry(key).or_insert_with(|| Acc { name: String::new(), cats: HashMap::new(), faces: Vec::new(), health: None, base_key: String::new(), scripts: Vec::new(), blocks: Vec::new() });
+            acc.blocks.push(r.get::<_, Option<String>>(21)?.unwrap_or_default());
+            acc.scripts.push(r.get::<_, Option<String>>(20)?.unwrap_or_default());
             if let Some(h) = r.get::<_, Option<i64>>(16)? {
                 acc.health = Some(acc.health.unwrap_or(0) | h);
             }
@@ -676,6 +697,8 @@ impl Library {
                     license: metas.get(&key).map(|m| m.1.clone()).unwrap_or_default(),
                     link: metas.get(&key).map(|m| m.2.clone()).unwrap_or_default(),
                     installed: installed.contains(&key) || installed.contains(&acc.base_key),
+                    scripts: scripts::for_family(acc.scripts.iter().map(String::as_str)),
+                    blocks: blocks::for_family(acc.blocks.iter().map(String::as_str)),
                     faces: acc.faces,
                     key,
                 }

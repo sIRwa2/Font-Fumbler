@@ -143,13 +143,13 @@ pub fn scan_folder(db_path: &Path, folder_id: i64, root: &Path, progress: &(dyn 
                         tx.execute(
                             "INSERT INTO faces(file_id, face_index, family, family_key, subfamily, full_name, postscript,
                                weight, width, italic, mono, variable, wght_min, wght_max, ital_axis, slnt_min, category, health,
-                               origin, ident)
-                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+                               origin, ident, scripts, blocks)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
                             params![
                                 file_id, m.index, m.family, family_key(&m.family), m.subfamily, m.full_name, m.postscript,
                                 m.weight, m.width, m.italic, m.mono, m.variable, m.wght_min, m.wght_max, m.ital_axis,
                                 m.slnt_min, m.category, m.health, m.origin,
-                                group::ident(&m.postscript, &m.full_name, &m.family, &m.subfamily)
+                                group::ident(&m.postscript, &m.full_name, &m.family, &m.subfamily), m.scripts, m.blocks
                             ],
                         )?;
                     }

@@ -1,6 +1,6 @@
 [package]
 name = "font-fumbler"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "A font viewer: browse big font folders, tag families into collections, inspect every detail"
 
@@ -8,7 +8,7 @@ description = "A font viewer: browse big font folders, tag families into collect
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
