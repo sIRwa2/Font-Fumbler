@@ -44,7 +44,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils zsync
 
       - name: Set up Node
         uses: actions/setup-node@v6
@@ -66,6 +66,13 @@ jobs:
       - name: Install the Tauri command-line tool
         run: npm ci
 
+      # AppImage managers (AppManager, Gear Lever) read the version from the
+      # desktop entry inside the AppImage. The AppImage is built with the
+      # desktop entry of the .deb, so that one carries the same lines.
+      - name: Write the version into the desktop entry (Linux only)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: echo "X-AppImage-Version=$(jq -r .version src-tauri/tauri.conf.json)" >> src-tauri/appimage.desktop
+
       - name: Build and attach to the draft release
         uses: tauri-apps/tauri-action@v1
         env:
@@ -73,6 +80,11 @@ jobs:
           # Signs the update files, so installed copies accept them.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Stored inside the AppImage: where AppImageUpdate finds the newest
+          # .zsync file. GitHub turns the space in the file name into a dot.
+          # Both names are read, depending on the age of the AppImage tool.
+          LDAI_UPDATE_INFORMATION: ${{ matrix.platform == 'ubuntu-22.04' && 'gh-releases-zsync|sIRwa2|Font-Fumbler|latest|Font.Fumbler_*_amd64.AppImage.zsync' || '' }}
+          UPDATE_INFORMATION: ${{ matrix.platform == 'ubuntu-22.04' && 'gh-releases-zsync|sIRwa2|Font-Fumbler|latest|Font.Fumbler_*_amd64.AppImage.zsync' || '' }}
         with:
           tagName: v__VERSION__
           releaseName: 'Font Fumbler v__VERSION__'
@@ -80,6 +92,43 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      # The .zsync file lets AppImageUpdate fetch only the changed parts. It
+      # is made here, not by the AppImage tool, so that it points at the file
+      # name GitHub gives the download. A failure here does not stop the release.
+      - name: Add the .zsync file for AppImage updaters (Linux only)
+        if: matrix.platform == 'ubuntu-22.04'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          built="target/release/bundle/appimage/Font Fumbler_${version}_amd64.AppImage"
+          asset="Font.Fumbler_${version}_amd64.AppImage"
+          if ! strings -n 16 "$built" | grep -q -m1 'gh-releases-zsync|'; then
+            echo "::warning::The AppImage holds no update information, so AppImageUpdate cannot update it."
+          fi
+          zsyncmake -u "$asset" -f "$asset" -o "$asset.zsync" "$built"
+          gh release upload "v$version" "$asset.zsync" --clobber
+
+      # The same program as the installer puts in place, in a zip. The file
+      # "portable.txt" beside it makes it keep its data in that folder.
+      - name: Add the portable zip (Windows only)
+        if: matrix.platform == 'windows-latest'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $dir = "Font Fumbler"
+          New-Item -ItemType Directory $dir | Out-Null
+          $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
+          Copy-Item $exe.FullName "$dir/Font Fumbler.exe"
+          Set-Content "$dir/portable.txt" "This file makes Font Fumbler portable: it keeps its index and settings in the 'data' folder next to the program, and nothing on the computer. Delete this file to make it behave like the installed version."
+          $zip = "Font.Fumbler_${version}_x64-portable.zip"
+          Compress-Archive -Path $dir -DestinationPath $zip
+          gh release upload "v$version" $zip --clobber
 
   publish:
     name: Publish the release
@@ -90,9 +139,54 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A list of SHA-256 sums, so a download can be checked. The update
+      # files (.sig, latest.json) are left out. A failure does not stop the release.
+      - name: Add checksums
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir dl
+          gh release download "v$version" --dir dl
+          (cd dl && rm -f SHA256SUMS.txt latest.json ./*.sig ./*.zsync && sha256sum -- * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload "v$version" SHA256SUMS.txt --clobber
+
+      # The release text is this version's entry in ui/changelog.js.
+      - name: Write the release notes
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          node scripts/release-notes.mjs "$version" > notes.md
+          gh release edit "v$version" --notes-file notes.md
+
       - name: Turn the draft into the latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(jq -r .version src-tauri/tauri.conf.json)
           gh release edit "v$version" --draft=false --latest
+
+  # Sends the new version to the Windows Package Manager (winget), as a pull
+  # request to microsoft/winget-pkgs. Only runs once the secret WINGET_TOKEN
+  # exists and the package has been submitted by hand a first time.
+  winget:
+    name: Offer the release to winget
+    needs: publish
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Send the new version to winget
+        if: env.WINGET_TOKEN != ''
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $url = "https://github.com/sIRwa2/Font-Fumbler/releases/download/v$version/Font.Fumbler_${version}_x64-setup.exe"
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          ./wingetcreate.exe update sIRwa2.FontFumbler --version $version --urls $url --submit --token $env:WINGET_TOKEN

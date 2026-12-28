@@ -594,7 +594,7 @@ fn set_load_states(state: State<AppState>, items: Vec<(i64, u8)>) -> R<()> {
 }
 
 fn themes_dir(app: &AppHandle) -> R<PathBuf> {
-    let dir = app.path().app_data_dir().map_err(e)?.join("themes");
+    let dir = data_root(app).map_err(e)?.join("themes");
     std::fs::create_dir_all(&dir).map_err(e)?;
     Ok(dir)
 }
@@ -666,6 +666,30 @@ async fn popout(app: AppHandle, key: String, face: Option<i64>) -> R<()> {
     Ok(())
 }
 
+/// The portable copy: a file named "portable" (or "portable.txt") beside the
+/// program makes it keep everything in a "data" folder next to itself, so the
+/// whole folder can live on a USB stick and nothing is left on the computer.
+fn portable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    (dir.join("portable").is_file() || dir.join("portable.txt").is_file()).then(|| dir.join("data"))
+}
+
+/// Where the index, themes and settings are kept.
+fn data_root(app: &AppHandle) -> tauri::Result<PathBuf> {
+    match portable_dir() {
+        Some(dir) => Ok(dir),
+        None => app.path().app_data_dir(),
+    }
+}
+
+/// True for the portable copy. It cannot update itself: an update is an
+/// installer, which would install the app on the computer.
+#[tauri::command]
+fn is_portable() -> bool {
+    portable_dir().is_some()
+}
+
 /// Looks for a newer release. Returns its version number, or nothing when
 /// the app is up to date. Development builds never look.
 #[tauri::command]
@@ -681,6 +705,9 @@ async fn check_update(app: AppHandle) -> R<Option<String>> {
 /// Sends "update-progress" (a percentage) while downloading.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> R<()> {
+    if portable_dir().is_some() {
+        return Err("The portable copy cannot update itself. Download the new portable zip instead.".into());
+    }
     let Some(update) = app.updater().map_err(e)?.check().await.map_err(e)? else {
         return Err("Font Fumbler is already up to date.".into());
     };
@@ -880,7 +907,11 @@ fn open_dropped(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<String> {
     if !ext_ok {
         return Err("Drop a font file: .ttf, .otf, .ttc, .otc, .woff, .woff2 or .bdf.".into());
     }
-    let dir = app.path().app_cache_dir().map_err(e)?.join("dropped");
+    let dir = match portable_dir() {
+        Some(data) => data.join("cache"),
+        None => app.path().app_cache_dir().map_err(e)?,
+    }
+    .join("dropped");
     std::fs::create_dir_all(&dir).map_err(e)?;
     let path = dir.join(name);
     std::fs::write(&path, &body[1 + n..]).map_err(e)?;
@@ -908,6 +939,12 @@ fn reveal(path: String) -> R<()> {
 }
 
 fn main() {
+    // The portable copy keeps the web view's own files (the window settings
+    // live there) beside the program too. Must be set before a window exists.
+    if let Some(data) = portable_dir() {
+        let _ = std::fs::create_dir_all(&data);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data.join("webview"));
+    }
     tauri::Builder::default()
         // A second launch (e.g. "Open with" while the app is running) hands
         // its file to the window that is already open instead of starting
@@ -921,7 +958,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let dir = app.path().app_data_dir()?;
+            let dir = data_root(app.handle())?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("font-index.db");
             let lib = Library::open(&db_path)?;
@@ -989,6 +1026,7 @@ fn main() {
             open_url,
             check_update,
             install_update,
+            is_portable,
             set_tray,
             fumble_place,
             set_fumble_place,

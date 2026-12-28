@@ -14,6 +14,7 @@ Under **Assets**, pick one file:
 | You have | Download |
 |---|---|
 | **Windows** | `Font Fumbler_x.y.z_x64-setup.exe` |
+| **Windows**, portable (no install) | `Font Fumbler_x.y.z_x64-portable.zip` |
 | **macOS** (Apple Silicon or Intel) | `Font Fumbler_x.y.z_universal.dmg` |
 | **Linux**, any distribution | `Font Fumbler_x.y.z_amd64.AppImage` |
 | **Linux**, Debian / Ubuntu / Mint | `Font Fumbler_x.y.z_amd64.deb` |
@@ -28,6 +29,8 @@ The other files in the list are not for downloading by hand:
 - **`.sig`**: a signature for the file of the same name. The app checks it
   before installing an update, so only genuine builds are accepted.
 - **`.app.tar.gz`**: the macOS update package the app downloads itself.
+- **`.zsync`**: lets AppImage update tools fetch only the changed parts.
+- **`SHA256SUMS.txt`**: checksums of the downloads, to verify a file.
 - **`latest.json`**: tells installed copies which version is the newest and
   where its files are.
 - **Source code (zip / tar.gz)**: added by GitHub automatically; only useful

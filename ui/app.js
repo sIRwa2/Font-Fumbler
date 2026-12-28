@@ -30,7 +30,7 @@ const S = {
   rows: [], q: '', sample: saved.sample || '', size: saved.size || 45,
   show: saved.show || { t: false, r: true, b: true, i: false }, cs: saved.cs || 'none',
   view: saved.view || 'list', theme: saved.theme || 'dark',
-  checked: new Set(), hideOthers: false, colls: new Set(), collMode: ['one', 'or', 'and'].includes(saved.collMode) ? saved.collMode : 'one', collSort: saved.collSort === 'az' ? 'az' : 'custom', dragColl: null, sideHidden: !!POP || !!saved.sideHidden, lastColl: null, paraSize: clamp(+saved.paraSize || 16, 8, 64), cat: null, ftype: null, script: null, allScripts: false, block: null, folder: null, health: new Set(), sortDest: saved.sortDest || '', collapsed: saved.collapsed || {}, tray: !!saved.tray, sideZoom: clamp(+saved.sideZoom || 100, 85, 150),
+  checked: new Set(), hideOthers: false, colls: new Set(), collMode: ['one', 'or', 'and'].includes(saved.collMode) ? saved.collMode : 'one', collSort: saved.collSort === 'az' ? 'az' : 'custom', dragColl: null, sideHidden: !!POP || !!saved.sideHidden, lastColl: null, paraSize: clamp(+saved.paraSize || 16, 8, 64), cat: null, ftype: null, script: null, allScripts: false, block: null, folder: null, health: new Set(), sortDest: saved.sortDest || '', collapsed: saved.collapsed || {}, tray: !!saved.tray, updates: saved.updates !== false, sideZoom: clamp(+saved.sideZoom || 100, 85, 150),
   open: null, addingColl: false,
   // The scripts the user works in (codes, see scripts.js), and whether a
   // family is listed under every script it covers or only its main one.
@@ -73,7 +73,7 @@ function inScript(fam, c) {
   return list.includes(c) && (S.scriptMode === 'each' || scriptGroup(c) === scriptGroup(list[0]));
 }
 function save() {
-  try { localStorage.setItem('ff', JSON.stringify({ sample: S.sample, size: S.size, show: S.show, cs: S.cs, view: S.view, theme: S.theme, sortDest: S.sortDest, collapsed: S.collapsed, tray: S.tray, sideZoom: S.sideZoom, collMode: S.collMode, collSort: S.collSort, myScripts: S.myScripts, scriptMode: S.scriptMode, sideHidden: POP ? !!saved.sideHidden : S.sideHidden, paraSize: S.paraSize, termSize: T.size })); } catch (e) {}
+  try { localStorage.setItem('ff', JSON.stringify({ sample: S.sample, size: S.size, show: S.show, cs: S.cs, view: S.view, theme: S.theme, sortDest: S.sortDest, collapsed: S.collapsed, tray: S.tray, updates: S.updates, sideZoom: S.sideZoom, collMode: S.collMode, collSort: S.collSort, myScripts: S.myScripts, scriptMode: S.scriptMode, sideHidden: POP ? !!saved.sideHidden : S.sideHidden, paraSize: S.paraSize, termSize: T.size })); } catch (e) {}
 }
 // The size of the text in the left pane, as a percentage; the pane grows with it.
 const applySideZoom = () => document.documentElement.style.setProperty('--sidezoom', S.sideZoom / 100);
@@ -1072,6 +1072,41 @@ async function loadGlyph() {
   const face = D.face, cp = D.cp; if (cp == null) return;
   try { const g = await invoke('glyph_info', { path: face.path, index: face.index, cp }); if (D.face === face && D.cp === cp) { D.glyph = g; renderInspector(); } } catch (e) {}
 }
+/* Which characters of the sample text the font really has. The preview engine
+   swaps between "é" and "e + combining accent" when the font holds only one of
+   the two forms, so those count as drawn by the font and are marked as such.
+   This reads the character map only: it cannot tell whether an accent lands
+   in the right place, which is what the preview below it is for. */
+function coverageHtml(info) {
+  const has = (cp) => info.ranges.some(([a, b]) => cp >= a && cp <= b);
+  const hex = (cp) => 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
+  const isMark = (ch) => /\p{M}/u.test(ch);
+  const show = (ch) => (isMark(ch) ? '\u25cc' + ch : ch);
+  const rank = { own: 0, swap: 1, miss: 2 };
+  const seen = new Map(); let base = '';
+  for (const ch of sampleText()) {
+    if (/[\s\p{Cc}]/u.test(ch)) { base = ''; continue; }
+    const cp = ch.codePointAt(0);
+    let state = 'miss', note = 'Not in this font. The preview shows a dash.';
+    if (has(cp)) { state = 'own'; note = 'In this font.'; }
+    else if (isMark(ch) && base) {
+      const whole = Array.from((base + ch).normalize('NFC'));
+      if (whole.length === 1 && has(whole[0].codePointAt(0))) { state = 'swap'; note = `Not in this font by itself, but after "${base}" the font's own ${whole[0]} (${hex(whole[0].codePointAt(0))}) is drawn.`; }
+    } else {
+      const parts = Array.from(ch.normalize('NFD'));
+      if (parts.length > 1 && parts.every((p) => has(p.codePointAt(0)))) { state = 'swap'; note = `Not in this font as one character, but built from its ${parts.map((p) => show(p) + ' (' + hex(p.codePointAt(0)) + ')').join(' + ')}.`; }
+    }
+    if (!isMark(ch)) base = ch;
+    const old = seen.get(cp);
+    if (!old || rank[state] > rank[old.state]) seen.set(cp, { ch, cp, state, note });
+  }
+  const all = [...seen.values()]; if (!all.length) return '';
+  const miss = all.filter((x) => x.state === 'miss'), swap = all.filter((x) => x.state === 'swap');
+  const sum = miss.length ? `${miss.length} of ${all.length} characters missing` : `Nothing missing among ${all.length} characters`;
+  return `<div><h3 class="sec">Sample coverage <span class="covsum${miss.length ? ' miss' : ''}">${sum}${swap.length ? ` · ${swap.length} drawn another way` : ''}</span></h3>
+    <div class="cov">${all.map((x) => `<span class="${x.state}" title="${esc(x.note)}"><b>${esc(show(x.ch))}</b><code>${hex(x.cp)}</code></span>`).join('')}</div>
+    ${miss.length || swap.length ? `<ul class="covnotes">${miss.length ? `<li class="miss">Missing, shown as a dash in the preview: ${miss.map((x) => `<b>${esc(show(x.ch))}</b> ${hex(x.cp)}`).join(', ')}</li>` : ''}${swap.map((x) => `<li><b>${esc(show(x.ch))}</b> ${hex(x.cp)}: ${esc(x.note)}</li>`).join('')}</ul>` : ''}</div>`;
+}
 /* The characters of the selected tab; tab -1 is "All". */
 const glyphCps = () => (D.block < 0 ? D.blocks.flatMap((b) => b.cps) : D.blocks[D.block] ? D.blocks[D.block].cps : []);
 const blockNameOf = (cp) => { const b = D.blocks.find((x) => x.cps.includes(cp)); return b ? b.name : ''; };
@@ -1308,6 +1343,7 @@ function renderDetail() {
       <div class="hrow"><span class="k">Collections</span>${shownCollections().map((c) => `<button class="chip${isHue(c.color) ? ' hue' : ''}"${hueAttr(c)} data-toggle="${c.id}" aria-pressed="${fam.collections.includes(c.id)}">${esc(c.name)}</button>`).join('') || '<span class="meta">No collections yet</span>'}</div>`}</div>
     <div class="dbody"><div class="dmain">
       <div class="box spec sample${pend}" data-face="${f.id}" style="${dFont()}"><div class="aa" style="${fitBox(f, 150, 1)}">Aa</div><div class="abc" style="${fitBox(f, 32, 1.6)}"><div>ABCDEFGHIJKLMNOPQRSTUVWXYZ</div><div>abcdefghijklmnopqrstuvwxyz</div><div>0123456789 !?&amp;@#%(){}[]</div></div></div>
+      ${i ? coverageHtml(i) : ''}
       <div><h3 class="sec">Waterfall${scaledNote(f) ? ' <span style="text-transform:none;letter-spacing:0">' + scaledNote(f) + ', so the sizes on the left are nominal</span>' : ''}</h3>${[12, 16, 20, 24, 32, 48, 72, 96].map((n) => `<div class="wf"><span>${n}</span><div class="sample" ${st.replace('style="', `style="${fitBox(f, n, 1.3)};`)}>${esc(sampleText())}</div></div>`).join('')}</div>
       <div><div class="sechead"><h3 class="sec">Paragraph</h3><label class="sizer small"><span class="a1">A</span><input id="paraSize" type="range" min="8" max="64" value="${S.paraSize}" aria-label="Paragraph size"><span class="a2">A</span><output>${S.paraSize}</output></label></div><p class="para sample" id="para" style="${dFont()};${fitBox(f, S.paraSize, 1.55)}">Rack 3 holds the core switch, two patch panels and the DSP. Label every cable at both ends, keep 300 mm of service loop behind the display wall, and log serial numbers before the panels close. Checked by: _____ · Date: __/__/____ · Room 2.14 — 48 ports, 12 spare.</p></div>
       <div><h3 class="sec">Terminal</h3>${terminalPreview(f, D.axes, 15, false)}</div>
@@ -1585,6 +1621,7 @@ if (TAURI) {
       el.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h2 id="dlgT">Settings</h2>
         <div class="setting"><span class="fplace"><b>Join the Discord</b><small>Ask questions, share what you made and follow what is coming next.</small><button class="btn" data-url="https://discord.gg/MPUnFzcdE7" style="margin-top:8px">Open Discord</button></span></div>
         <label class="setting"><input type="checkbox" id="setTray" ${S.tray ? 'checked' : ''}><span><b>Minimize to the ${TRAY_NAME}</b><small>Minimizing hides the window and leaves an icon in the ${TRAY_NAME}. Click the icon, or use its menu, to bring Font Fumbler back. Closing the window still quits.</small></span></label>
+        <label class="setting"><input type="checkbox" id="setUpdates" ${S.updates ? 'checked' : ''}><span><b>Look for updates when Font Fumbler starts</b><small>Asks GitHub for the newest version number and offers the update in the left pane. Turn it off if a package manager (winget, AppManager and the like) keeps Font Fumbler up to date for you.</small></span></label>
         <div class="setting"><span class="fplace"><b>Text size in the left pane</b><small>Makes the folders, collections, categories and font names in the left pane smaller or larger. The pane grows with it.</small>
           <label class="sizer small"><span class="a1">A</span><input id="setSideZoom" type="range" min="85" max="150" step="5" value="${S.sideZoom}" aria-label="Text size in the left pane"><span class="a2">A</span><output>${S.sideZoom}%</output><button class="link" data-sidezoom-reset>Reset</button></label></span></div>
         <div class="setting"><span class="fplace"><b>My scripts</b><small>The writing systems you work in. They come first under Scripts in the left pane.</small><span class="chips" id="setScripts"></span></span></div>
@@ -1650,12 +1687,13 @@ if (TAURI) {
     $('#modal').addEventListener('change', (e) => {
       if (e.target.name === 'scriptMode') { S.scriptMode = e.target.value; save(); refilter(); return renderAll(); }
       if (e.target.name === 'fplace') return setFumble(e.target.value, false);
+      if (e.target.id === 'setUpdates') { S.updates = e.target.checked; save(); if (!S.updates) { $('#updBtn').hidden = true; verNote = 'Looking for updates is turned off'; showVer(); } else lookForUpdate(); return; }
       if (e.target.id !== 'setTray') return;
       const on = e.target.checked;
       invoke('set_tray', { on }).then(() => { S.tray = on; save(); }).catch((err) => { e.target.checked = S.tray; showError(err); });
     });
   }
-  let appVer = '', verNote = '';
+  let appVer = '', verNote = '', lookForUpdate = () => {};
   // The version opens the list of changes; hovering it tells whether it is the newest.
   const showVer = () => { const b = $('#appVer'); b.hidden = !appVer; b.textContent = 'v' + appVer; b.title = (verNote ? verNote + '. ' : '') + 'Click to see what is new.'; };
   $('#appVer').onclick = () => {
@@ -1670,17 +1708,26 @@ if (TAURI) {
   let lastReload = 0;
   TAURI.event.listen('open-file', (e) => openLoose(e.payload).catch(showError));
   TAURI.event.listen('fumble-error', (e) => toast(e.payload));
-  /* Updates: a quiet look at startup; a button beside the version in the sidebar when there is one. */
+  /* Updates: a quiet look at startup; a button beside the version in the sidebar when there is one.
+     The portable copy cannot install an update, so its button opens the download page. */
   if (!POP) {
     const upd = $('#updBtn');
-    let updVer = '';
-    invoke('check_update').then((v) => {
-      if (!v) { verNote = "You're up to date"; return showVer(); }
-      verNote = 'Version ' + v + ' is available'; showVer();
-      updVer = v; upd.textContent = 'Update to ' + v; upd.title = 'Download version ' + v + ', install it and restart Font Fumbler'; upd.hidden = false;
-    }).catch(() => {}); // offline, or no release yet: say nothing
+    let updVer = '', portable = false;
+    lookForUpdate = () => {
+      if (!S.updates) { verNote = 'Looking for updates is turned off'; return showVer(); }
+      Promise.all([invoke('check_update'), invoke('is_portable').catch(() => false)]).then(([v, p]) => {
+        portable = p;
+        if (!v) { verNote = "You're up to date"; return showVer(); }
+        verNote = 'Version ' + v + ' is available'; showVer();
+        updVer = v; upd.disabled = false; upd.hidden = !S.updates;
+        upd.textContent = portable ? 'Get version ' + v : 'Update to ' + v;
+        upd.title = portable ? 'Open the download page for version ' + v + '. Unpack the new portable zip over this folder.' : 'Download version ' + v + ', install it and restart Font Fumbler';
+      }).catch(() => {}); // offline, or no release yet: say nothing
+    };
+    lookForUpdate();
     TAURI.event.listen('update-progress', (e) => { if (upd.disabled) upd.textContent = 'Downloading ' + e.payload + '%'; });
     upd.onclick = () => {
+      if (portable) return openUrl('https://github.com/sIRwa2/Font-Fumbler/releases/latest');
       upd.disabled = true; upd.textContent = 'Downloading…';
       invoke('install_update').catch((err) => { upd.disabled = false; upd.textContent = 'Update to ' + updVer; showError(err); });
     };

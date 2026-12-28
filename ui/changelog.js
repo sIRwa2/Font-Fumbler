@@ -2,6 +2,13 @@
    in the left pane is clicked. Keep it short and in plain words: a few lines
    per release, about what someone using the app will notice. */
 window.CHANGELOG = [
+  { v: '0.2.6', date: '2026-12-28', notes: [
+    'Sample coverage on the font page: every character of your sample text with its code point, and the ones the font does not have marked in red. It also tells when an accented letter is drawn from another form the font has.',
+    'Settings: looking for updates at startup can be turned off, for when a package manager keeps Font Fumbler up to date.',
+    'Windows: a portable zip that needs no install and keeps its data in its own folder.',
+    'Linux: the AppImage carries the details that AppImage managers need to find new versions, and the app is filed under Utilities.',
+    'Each release now lists its changes and comes with checksums.',
+  ] },
   { v: '0.2.5', date: '2026-12-25', notes: [
     'Scripts: the left pane lists the writing systems your fonts cover (Kannada, Japanese, Hangul, Chinese, Devanagari, Arabic, Cyrillic, Greek and every other script) and filters on one. The sample line follows the script.',
     'Unicode blocks: pick a block such as Dingbats or Enclosed Alphanumerics in the top bar to see only the fonts that cover it.',

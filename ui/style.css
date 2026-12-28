@@ -174,6 +174,17 @@ select{background:var(--field);border:1px solid var(--fieldb);border-radius:6px;
 .spec .aa{font-size:150px;line-height:1}
 .spec .abc{flex:1 1 300px;min-width:0;font-size:32px;line-height:1.6;overflow-wrap:anywhere}
 h3.sec{margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.covsum{margin-left:8px;text-transform:none;letter-spacing:0;font-weight:400;color:var(--faint)}
+.covsum.miss{color:#e0524a}
+.cov{display:flex;flex-wrap:wrap;gap:4px}
+.cov span{display:flex;flex-direction:column;align-items:center;min-width:44px;padding:4px 5px 3px;border:1px solid var(--fieldb);border-radius:6px;background:var(--hover)}
+.cov b{font-size:18px;font-weight:400;line-height:1.3}
+.cov code{font-family:"Cascadia Mono",Consolas,monospace;font-size:9px;color:var(--faint)}
+.cov .miss{border-color:#e0524a;background:rgba(224,82,74,.14)}
+.cov .miss code{color:#e0524a}
+.cov .swap{border-style:dashed;border-color:#e8a33d}
+.covnotes{margin:8px 0 0;padding-left:18px;font-size:12px;color:var(--dim)}
+.covnotes li.miss{color:var(--text)}
 .wf{display:flex;align-items:baseline;gap:16px;padding:5px 0;border-top:1px solid var(--line2)}
 .wf span{flex:none;width:30px;font-size:11px;color:var(--faint)}
 .wf div{flex:1;min-width:0;white-space:nowrap;overflow-x:clip;overflow-y:visible;text-overflow:ellipsis;line-height:1.3}
