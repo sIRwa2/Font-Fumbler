@@ -2,6 +2,13 @@
    in the left pane is clicked. Keep it short and in plain words: a few lines
    per release, about what someone using the app will notice. */
 window.CHANGELOG = [
+  { v: '0.2.7', date: '2027-01-02', notes: [
+    'The top bar stays on one line in a narrow window: its buttons fold up one group at a time, and a folded group opens when you click it.',
+    'Sample coverage: characters grow under the mouse, and a click selects the character or its code, ready to copy. The summary now says how many characters of your sample text the font has.',
+    'Glyph details: click the U+ code to copy it.',
+    'The Unicode block list stands out while it is filtering, and the window opens a little wider.',
+    'Font Fumbler is now free software under the GNU General Public License, version 3.',
+  ] },
   { v: '0.2.6', date: '2026-12-28', notes: [
     'Sample coverage on the font page: every character of your sample text with its code point, and the ones the font does not have marked in red. It also tells when an accented letter is drawn from another form the font has.',
     'Settings: looking for updates at startup can be turned off, for when a package manager keeps Font Fumbler up to date.',

@@ -516,10 +516,54 @@ function renderSide() {
   // the toolbar, in the order of the character table.
   const bc = new Map();
   for (const f of S.families) for (const b of f.blocks || []) bc.set(b, (bc.get(b) || 0) + 1);
-  h = bc.size ? `<select id="blockPick" aria-label="Show only fonts that cover this Unicode block" title="Show only fonts that cover this Unicode block"><option value="">Any Unicode block</option>${window.UNICODE_BLOCKS.filter((b) => bc.has(b[0])).map((b) => `<option value="${b[0]}"${S.block === b[0] ? ' selected' : ''}>${esc(b[2])} · ${bc.get(b[0])}</option>`).join('')}</select>` : '';
+  h = bc.size ? `<select id="blockPick"${S.block != null ? ' class="on"' : ''} aria-label="Show only fonts that cover this Unicode block" title="Show only fonts that cover this Unicode block"><option value="">Unicode blocks</option>${window.UNICODE_BLOCKS.filter((b) => bc.has(b[0])).map((b) => `<option value="${b[0]}"${S.block === b[0] ? ' selected' : ''}>${esc(b[2])} · ${bc.get(b[0])}</option>`).join('')}</select>` : '';
   // Rebuilding the list would close it under someone choosing from it.
   if ($('#blocks').dataset.sig !== h) { $('#blocks').dataset.sig = h; $('#blocks').innerHTML = h; }
+  fitBar();
 }
+/* The top bar never wraps while it can help it. When the window gets too
+   narrow, its groups fold up one at a time, from right to left: the view
+   switch becomes one icon, the Unicode block list just its arrow, the health
+   dots one dot, then letter case, styles and the size slider. A folded group
+   opens as a small drop-down when clicked. Only when everything is folded
+   and it still does not fit does the bar go to a second row. */
+const BAR_FOLDS = ['.seg.round', '#blocks', '.hfilter', '.seg:not(.round)', '.styles', '.sizer'];
+function closeFold(g) {
+  if (!g) return false;
+  g.classList.remove('open');
+  if (g._ph) { g._ph.replaceWith(g); g._ph = null; }
+  return true;
+}
+/* The open drop-down hangs from a stand-in that keeps the group's place in the bar. */
+function openFold(g) {
+  const r = g.getBoundingClientRect();
+  const ph = document.createElement('span'); ph.className = 'foldph'; ph.style.cssText = `width:${r.width}px;height:${r.height}px`;
+  g.replaceWith(ph); ph.append(g); g._ph = ph;
+  g.classList.add('open');
+}
+function fitBar(resized) {
+  const bar = $('#bar'); if (!bar || !bar.clientWidth) return;
+  // A click in an open drop-down redraws the bar: leave it open.
+  if (!resized && $('#bar .fold.open')) return;
+  closeFold($('#bar .fold.open'));
+  const groups = BAR_FOLDS.map((q) => $('#bar > ' + q));
+  bar.classList.remove('wrap'); groups.forEach((g) => g && g.classList.remove('fold'));
+  for (const g of groups) {
+    if (bar.scrollWidth <= bar.clientWidth) return;
+    if (g) g.classList.add('fold');
+  }
+  if (bar.scrollWidth > bar.clientWidth) bar.classList.add('wrap');
+}
+new ResizeObserver(() => fitBar(true)).observe($('#bar'));
+document.addEventListener('click', (e) => {
+  const g = e.target.closest('#bar .fold'), open = $('#bar .fold.open');
+  if (open && open !== g) closeFold(open);
+  if (!g || g.id === 'blocks') return; // the block list is a drop-down already
+  if (!g.classList.contains('open')) { e.stopPropagation(); e.preventDefault(); return openFold(g); }
+  // One choice out of several: made, so close. Switches that add up stay open.
+  if (g.matches('.seg') && e.target.closest('button')) setTimeout(() => closeFold(g));
+}, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && closeFold($('#bar .fold.open'))) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 
 /* ---------- toolbar ---------- */
 function renderBar() {
@@ -531,6 +575,7 @@ function renderBar() {
   $('#themeLight').setAttribute('aria-pressed', S.theme === 'light');
   $('#themeDark').setAttribute('aria-pressed', S.theme === 'dark');
   document.body.dataset.theme = S.theme;
+  fitBar();
   const n = S.checked.size;
   // The strip is always there above the list: empty it is a handle to move
   // the window by, and ticking a font does not push the list down.
@@ -1102,11 +1147,31 @@ function coverageHtml(info) {
   }
   const all = [...seen.values()]; if (!all.length) return '';
   const miss = all.filter((x) => x.state === 'miss'), swap = all.filter((x) => x.state === 'swap');
-  const sum = miss.length ? `${miss.length} of ${all.length} characters missing` : `Nothing missing among ${all.length} characters`;
-  return `<div><h3 class="sec">Sample coverage <span class="covsum${miss.length ? ' miss' : ''}">${sum}${swap.length ? ` · ${swap.length} drawn another way` : ''}</span></h3>
-    <div class="cov">${all.map((x) => `<span class="${x.state}" title="${esc(x.note)}"><b>${esc(show(x.ch))}</b><code>${hex(x.cp)}</code></span>`).join('')}</div>
-    ${miss.length || swap.length ? `<ul class="covnotes">${miss.length ? `<li class="miss">Missing, shown as a dash in the preview: ${miss.map((x) => `<b>${esc(show(x.ch))}</b> ${hex(x.cp)}`).join(', ')}</li>` : ''}${swap.map((x) => `<li><b>${esc(show(x.ch))}</b> ${hex(x.cp)}: ${esc(x.note)}</li>`).join('')}</ul>` : ''}</div>`;
+  const got = all.length - miss.length;
+  const sum = miss.length ? `${got} of ${all.length} characters from the sample text are available in this font` : all.length === 1 ? 'The 1 character from the sample text is available in this font' : `All ${all.length} characters from the sample text are available in this font`;
+  return `<div><h3 class="sec">Sample coverage <span class="covsum${miss.length ? ' miss' : ''}" title="This counts only the characters in the sample text above, not the whole language or script. Type other text to test other characters.">${sum}${swap.length ? ` · ${swap.length} drawn another way` : ''}</span></h3>
+    <div class="cov">${all.map((x) => `<span class="${x.state}" title="${esc(x.note)} Click to select the character or its code."><b data-ch="${esc(x.ch)}">${esc(show(x.ch))}</b><code>${hex(x.cp)}</code></span>`).join('')}</div>
+    ${miss.length || swap.length ? `<ul class="covnotes">${miss.length ? `<li class="miss">Missing characters are shown as a dash -</li>` : ''}${swap.map((x) => `<li><b>${esc(show(x.ch))}</b> ${hex(x.cp)}: ${esc(x.note)}</li>`).join('')}</ul>` : ''}</div>`;
 }
+/* A coverage tile grows under the mouse. A click keeps it large and selects
+   what was clicked, the character or its code, ready for Ctrl+C. Escape or a
+   click elsewhere lets it go. */
+const covUnpin = () => { const p = $('.cov > span.pin'); if (p) { p.classList.remove('pin'); getSelection().removeAllRanges(); } return !!p; };
+document.addEventListener('click', (e) => {
+  const tile = e.target.closest('.cov > span');
+  if (!tile || !tile.classList.contains('pin')) covUnpin();
+  if (!tile) return;
+  tile.classList.add('pin');
+  const part = e.target.closest('b,code') || tile.querySelector('b');
+  const r = document.createRange(); r.selectNodeContents(part);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && covUnpin()) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+/* A combining mark is shown on a dotted circle; copying gives the mark alone. */
+document.addEventListener('copy', (e) => {
+  const sel = getSelection(), b = sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest('.cov b[data-ch]') || (sel.anchorNode && sel.anchorNode.nodeType === 1 && sel.anchorNode.closest('.cov b[data-ch]'));
+  if (b && String(sel) === b.textContent) { e.clipboardData.setData('text/plain', b.dataset.ch); e.preventDefault(); }
+});
 /* The characters of the selected tab; tab -1 is "All". */
 const glyphCps = () => (D.block < 0 ? D.blocks.flatMap((b) => b.cps) : D.blocks[D.block] ? D.blocks[D.block].cps : []);
 const blockNameOf = (cp) => { const b = D.blocks.find((x) => x.cps.includes(cp)); return b ? b.name : ''; };
@@ -1135,10 +1200,15 @@ function renderInspector() {
   svg += ln(base, 'baseline', 'var(--accent)', 0) + ln(base - i.descender * k, 'descender ' + i.descender, 'var(--faint)', 1);
   svg += `<text x="${W / 2}" y="${base}" text-anchor="middle" font-size="${size}" fill="var(--strong)" style="${dFont()};font-synthesis:none">${esc(ch)}</text></svg>`;
   const hex = cp.toString(16).toUpperCase().padStart(4, '0'), g = D.glyph;
-  el.innerHTML = svg + `<div class="code"><b>U+${hex}</b><span class="meta">${esc(blockNameOf(cp))}</span></div>
+  el.innerHTML = svg + `<div class="code"><button class="copycode" data-copycode="U+${hex}" title="Copy U+${hex} to the clipboard"><b>U+${hex}</b></button><span class="meta">${esc(blockNameOf(cp))}</span></div>
     <dl><dt>Glyph name</dt><dd class="mono">${g && g.name ? esc(g.name) : '—'}</dd><dt>Glyph ID</dt><dd>${g ? g.glyph_id : '—'}</dd>
     <dt>Advance width</dt><dd>${g && g.advance != null ? g.advance + ' units' : '—'}</dd><dt>Decimal</dt><dd>${cp}</dd><dt>HTML</dt><dd class="mono">&amp;#x${hex};</dd></dl>`;
 }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copycode]'); if (!b) return;
+  const text = b.dataset.copycode;
+  copyText(text).then((ok) => toast(ok ? `Copied ${text} to the clipboard` : 'Could not copy to the clipboard'));
+});
 /* Selecting in the glyph table, the way file lists and spreadsheets do it:
    click selects one, Shift+click the range from the last plain or Ctrl
    click, Ctrl+click adds or removes one, Ctrl+Shift+click adds a range. */

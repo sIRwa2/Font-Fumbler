@@ -1,7 +1,8 @@
 [package]
 name = "font-fumbler"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2021"
+license = "GPL-3.0-only"
 description = "A font viewer: browse big font folders, tag families into collections, inspect every detail"
 
 [build-dependencies]

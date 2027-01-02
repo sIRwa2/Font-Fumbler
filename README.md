@@ -314,3 +314,13 @@ The macOS build is signed ad hoc, not with a paid Apple developer
 certificate, so macOS asks its user to allow the app once under Privacy &
 Security. Opening a font file with the app ("Open with") works on Windows
 and Linux only for now.
+
+## License
+
+Font Fumbler is free software, © 2026 sIRwa2, released under the
+[GNU General Public License, version 3](LICENSE). You may use, study, share
+and change it; if you pass on a changed version, it has to be under the same
+license, with its source code.
+
+The name "Font Fumbler" and its logo are not part of that license. A changed
+version that you distribute needs a name and logo of its own.
